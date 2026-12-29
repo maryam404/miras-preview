@@ -47,7 +47,7 @@ jobs:
       - name: Start isolated local database container (runner Docker only)
         run: >-
           supabase start
-          -x gotrue,realtime,storage,imgproxy,kong,mailpit,postgrest,pgMeta,studio,edgeRuntime,logflare,vector,supavisor
+          -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
       - name: Reset throwaway local database and apply all migrations
         run: supabase db reset --no-seed
