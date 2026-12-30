@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { isPrivatePath } from "@/lib/private-paths";
 import { trackPageView } from "@/lib/visits";
 
 /**
@@ -10,6 +11,8 @@ import { trackPageView } from "@/lib/visits";
  */
 export default function VisitTracker() {
   useEffect(() => {
+    // صفحات الدعوة والإدارة خارج الإحصائيات
+    if (isPrivatePath(window.location.pathname)) return;
     trackPageView();
   }, []);
   return null;

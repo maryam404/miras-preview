@@ -1,3 +1,5 @@
+import { APP_VERSION } from "@/lib/version";
+
 export default function Footer() {
   return (
     <footer className="mt-14 bg-brand-deep text-white">
@@ -6,6 +8,7 @@ export default function Footer() {
         <p className="text-xs font-bold text-white/70 sm:text-sm">
           الحقوق محفوظة - مبادرة نون متحد
         </p>
+        <p className="mt-2 text-xs text-white/60">الإصدار {APP_VERSION}</p>
       </div>
     </footer>
   );

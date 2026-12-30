@@ -5,6 +5,7 @@ import PWARegister from "@/components/PWARegister";
 import VisitTracker from "@/components/VisitTracker";
 import FloatingActions from "@/components/FloatingActions";
 import PreviewBanner from "@/components/PreviewBanner";
+import PublicOnly from "@/components/PublicOnly";
 import { EXPORT_NOW_MS } from "@/lib/build-stamp";
 import { IS_PREVIEW, PREVIEW_SHORT_NAME, PREVIEW_SITE_TITLE } from "@/lib/preview";
 
@@ -73,7 +74,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {children}
         <PWARegister />
         <VisitTracker />
-        <FloatingActions />
+        <PublicOnly>
+          <FloatingActions />
+        </PublicOnly>
       </body>
     </html>
   );

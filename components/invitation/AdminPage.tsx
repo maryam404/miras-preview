@@ -1,0 +1,621 @@
+"use client";
+
+import "./invitation.css";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { adminCall, ApiError, type ApiResult, errorText, hasSession, IS_DEMO, signIn, signOut } from "@/lib/invitation/api";
+import { INVITE_IMAGE } from "@/lib/invitation/cards";
+import {
+  cleanPhone, DEFAULT_TEMPLATE, fillTemplate, guestLink, hideLink, NAME_MAX, normalizePhone, phoneProblem,
+  SEASON_EVENT_ID, stampLabel, toTemplate,
+} from "@/lib/invitation/content";
+import type { AdminEvent, InvitationRow } from "@/lib/invitation/types";
+import { IS_PREVIEW } from "@/lib/preview";
+import { APP_VERSION } from "@/lib/version";
+import Icon from "./Icon";
+
+const NAME_HINT = "[اسم المدعو]";
+const LINK_HINT = "[رابط الدعوة]";
+const PAGE = 200;
+
+const CODES: Record<string, string> = {
+  invalid_name: `اكتبي اسمًا من حرفين إلى ${NAME_MAX} حرفًا.`,
+  invalid_phone: "رقم الجوال غير صحيح.",
+  duplicate_active_phone: "الرقم مسجل لمدعو آخر.",
+  cannot_cancel_checked_in_invitation: "لا يمكن حذف دعوة سُجّل حضور صاحبها.",
+  invalid_checkin_window: "يجب أن يكون الانتهاء بعد التفعيل.",
+  message_contains_link: "احذفي الرابط المكتوب يدويًا من النص، فرابط كل مدعو يُضاف تلقائيًا.",
+  message_too_long: "النص أطول من المسموح.",
+  invitation_cancelled: "هذه الدعوة محذوفة.",
+  not_found: "الدعوة غير موجودة.",
+};
+
+type Status = "لم ترسل" | "بانتظار الرد" | "تأكيد" | "اعتذار";
+const STATUSES: Status[] = ["لم ترسل", "بانتظار الرد", "تأكيد", "اعتذار"];
+const statusOf = (r: InvitationRow): Status =>
+  r.rsvp_status === "confirmed" ? "تأكيد"
+    : r.rsvp_status === "declined" ? "اعتذار"
+      : r.whatsapp_send_status === "sent" || r.email_send_status === "sent" ? "بانتظار الرد" : "لم ترسل";
+const updatedAt = (r: InvitationRow) =>
+  [r.created_at, r.rsvp_at, r.whatsapp_sent_at, r.email_sent_at, r.checked_in_at]
+    .filter((v): v is string => Boolean(v))
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+
+/** يستدعي دالة إدارية ويحوّل رد الرفض إلى خطأ برسالة مفهومة. */
+class Refused extends Error {}
+async function call(name: string, args: object): Promise<ApiResult> {
+  const r = await adminCall(name, args);
+  if (r.ok === false) throw new Refused(CODES[r.code || ""] || "لم يُنفّذ الإجراء. حدّثي الصفحة وحاولي مرة أخرى.");
+  return r;
+}
+const explain = (e: unknown) => (e instanceof Refused ? e.message : errorText(e));
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function SignIn({ onDone, notice }: { onDone: () => void; notice: string }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState(notice);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !password) return setError("اكتبي البريد وكلمة المرور.");
+    setBusy(true);
+    setError("");
+    try {
+      await signIn(email.trim(), password);
+      onDone();
+    } catch (err) {
+      setPassword("");
+      setError(errorText(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <main className="gate">
+      <h1>إدارة الدعوات</h1>
+      <p className="n">الدخول لفريق الإدارة فقط.</p>
+      <form onSubmit={submit} noValidate>
+        <label htmlFor="ae">البريد الإلكتروني</label>
+        <input id="ae" type="email" dir="ltr" autoComplete="username" style={{ textAlign: "right" }} value={email} onChange={(e) => setEmail(e.target.value)} />
+        <label htmlFor="ap">كلمة المرور</label>
+        <input id="ap" type="password" dir="ltr" autoComplete="current-password" style={{ textAlign: "right" }} value={password} onChange={(e) => setPassword(e.target.value)} />
+        <button type="submit" disabled={busy}>{busy ? "جارٍ الدخول…" : "دخول"}</button>
+        <p className="er" aria-live="polite" style={{ marginTop: 10 }}>{error}</p>
+      </form>
+    </main>
+  );
+}
+
+interface Target {
+  id: number;
+  name: string;
+  phone: string;
+  email: string;
+  link: string;
+}
+
+const riyadhInput = (iso: string | null) =>
+  iso ? new Date(Date.parse(iso) + 3 * 3600_000).toISOString().slice(0, 16) : "";
+
+function QrWindow({ event, onSaved }: { event: AdminEvent; onSaved: () => Promise<void> }) {
+  const [opens, setOpens] = useState(riyadhInput(event.checkin_opens_at));
+  const [closes, setCloses] = useState(riyadhInput(event.checkin_closes_at));
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!opens || !closes) return setNote("اختاري الوقتين.");
+    if (closes <= opens) return setNote(CODES.invalid_checkin_window);
+    setBusy(true);
+    try {
+      await call("admin_update_event_details", {
+        p_event_id: event.id,
+        p_checkin_opens_at: `${opens}:00+03:00`,
+        p_checkin_closes_at: `${closes}:00+03:00`,
+      });
+      await onSaved();
+      setNote("حُفظ الوقت، وتحدّث في بطاقات جميع المدعوين.");
+    } catch (err) {
+      setNote(explain(err));
+    }
+    setBusy(false);
+  };
+  return (
+    <main className="win">
+      <h1>وقت الباركود</h1>
+      <p className="n">يُقبل باركود الدخول بين هذين الوقتين بتوقيت الرياض. رابط الدعوة لا يتأثر.</p>
+      <form onSubmit={save}>
+        <label htmlFor="qo">يتفعّل</label>
+        <input id="qo" type="datetime-local" value={opens} onChange={(e) => setOpens(e.target.value)} />
+        <label htmlFor="qc">ينتهي</label>
+        <input id="qc" type="datetime-local" value={closes} onChange={(e) => setCloses(e.target.value)} />
+        <button type="submit" disabled={busy}>حفظ الوقت</button>
+        <p className="n" aria-live="polite" style={{ marginTop: 10 }}>{note}</p>
+      </form>
+    </main>
+  );
+}
+
+const TABS = ["إرسال دعوة", "المدعوون والردود", "وقت الباركود"];
+
+export default function AdminPage() {
+  const [stage, setStage] = useState<"loading" | "login" | "ready" | "error">("loading");
+  const [notice, setNotice] = useState("");
+  const [event, setEvent] = useState<AdminEvent | null>(null);
+  const [rows, setRows] = useState<InvitationRow[]>([]);
+  const [tab, setTab] = useState(0);
+
+  // نموذج الإرسال
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [errors, setErrors] = useState({ name: "", phone: "", email: "" });
+  const [target, setTarget] = useState<Target | null>(null);
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const messageRef = useRef<HTMLDivElement>(null);
+  const wasEditing = useRef(false);
+  /** آخر نص محفوظ للمدعو الحالي (بخانة الرابط)، لتجنب حفظ متكرر. */
+  const savedMessage = useRef<string | null>(null);
+
+  // القائمة
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const [listNote, setListNote] = useState("");
+  const [confirming, setConfirming] = useState(0);
+
+  const template = event?.whatsapp_template || DEFAULT_TEMPLATE;
+  const shownName = target?.name || NAME_HINT;
+  const shownLink = target?.link || LINK_HINT;
+  const standard = fillTemplate(template, shownName, shownLink);
+  const customised = text !== standard;
+
+  /** خطأ الجلسة يعيد إلى شاشة الدخول، وغيره يظهر في مكانه. */
+  const report = useCallback((e: unknown, show: (t: string) => void) => {
+    if (e instanceof ApiError && e.code === "auth") {
+      setNotice(errorText(e));
+      setRows([]);
+      setTarget(null);
+      setStage("login");
+    } else show(explain(e));
+  }, []);
+
+  const loadRows = useCallback(async (eventId: number) => {
+    const all: InvitationRow[] = [];
+    for (let offset = 0; ; offset += PAGE) {
+      const page = await adminCall<{ total: number; rows: InvitationRow[] }>("admin_list_invitations", {
+        p_event_id: eventId, p_invitation_status: "active", p_limit: PAGE, p_offset: offset,
+      });
+      all.push(...page.rows);
+      if (!page.rows.length || all.length >= page.total) break;
+    }
+    setRows(all);
+    return all;
+  }, []);
+
+  const loadEvent = useCallback(async () => {
+    const events = await adminCall<AdminEvent[]>("admin_list_events");
+    const e = events.find((x) => x.season_event_id === SEASON_EVENT_ID) || null;
+    setEvent(e);
+    return e;
+  }, []);
+
+  const start = useCallback(async () => {
+    if (!hasSession()) return setStage("login");
+    setStage("loading");
+    try {
+      const me = await adminCall("admin_get_my_profile");
+      const e = me.ok ? await loadEvent() : null;
+      if (!e) {
+        await signOut();
+        setNotice("هذا الحساب غير مضاف إلى إدارة لقاء الخبرات.");
+        return setStage("login");
+      }
+      await loadRows(e.id);
+      setText(fillTemplate(e.whatsapp_template || DEFAULT_TEMPLATE, NAME_HINT, LINK_HINT));
+      setStage("ready");
+    } catch (e) {
+      report(e, (t) => { setNotice(t); setStage("error"); });
+    }
+  }, [loadEvent, loadRows, report]);
+
+  useEffect(() => { start(); }, [start]);
+
+  // الردود تصل من أجهزة المدعوين: نحدّث القائمة عند فتحها وكل نصف دقيقة أثناء عرضها
+  useEffect(() => {
+    if (stage !== "ready" || tab !== 1 || !event) return;
+    const run = () => {
+      if (document.visibilityState === "visible") loadRows(event.id).catch((e) => report(e, setListNote));
+    };
+    run();
+    const id = window.setInterval(run, 30_000);
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, [stage, tab, event, loadRows, report]);
+
+  // إخفاء لوحة المفاتيح عند الضغط خارج الخانات
+  useEffect(() => {
+    const drop = (e: Event) => {
+      const el = document.activeElement;
+      if (!(e.target as Element).closest?.("input,textarea,select,label") && el instanceof HTMLElement && el.matches("input,textarea,select")) el.blur();
+    };
+    document.addEventListener("click", drop, true);
+    return () => document.removeEventListener("click", drop, true);
+  }, []);
+
+  const openTarget = (t: Target, message: string | null) => {
+    setTarget(t);
+    savedMessage.current = message;
+    setText(fillTemplate(message || template, t.name, t.link));
+  };
+
+  const reveal = async (id: number) => {
+    const r = await call("admin_reveal_invitation_link", { p_invitation_id: id });
+    return guestLink(String(r.invite_token));
+  };
+
+  /** يحفظ نص هذا المدعو إن تغيّر. يُخزّن بخانة الرابط لا بالرابط نفسه. */
+  const saveMessage = async () => {
+    if (!target) return;
+    const next = customised ? hideLink(text, target.link) : null;
+    if (next === savedMessage.current) return;
+    const previous = savedMessage.current;
+    savedMessage.current = next;
+    try {
+      await call("admin_save_invitation_message", { p_invitation_id: target.id, p_message: next });
+      setRows((all) => all.map((r) => (r.id === target.id ? { ...r, message_text: next } : r)));
+    } catch (e) {
+      savedMessage.current = previous;
+      report(e, setStatus);
+    }
+  };
+
+  const fieldChanged = () => {
+    if (!target) return;
+    setTarget(null);
+    savedMessage.current = null;
+    setText(fillTemplate(template, NAME_HINT, LINK_HINT));
+    setStatus("تغيرت البيانات. اضغطي «تجهيز الدعوة» لتحديث الرسالة.");
+  };
+
+  const prepare = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!event || busy) return;
+    const n = name.trim();
+    const p = normalizePhone(phone);
+    const m = email.trim();
+    const next = {
+      name: n.length < 2 ? "اكتبي اسم المدعو." : "",
+      phone: phoneProblem(phone),
+      email: m && !/^\S+@\S+\.\S+$/.test(m) ? "البريد غير صحيح." : "",
+    };
+    setErrors(next);
+    if (next.name || next.phone || next.email) return;
+    setBusy(true);
+    setStatus("");
+    // نص كُتب قبل تجهيز الدعوة يصبح نص هذا المدعو
+    const draft = !target && customised && text.trim() ? toTemplate(text, NAME_HINT, LINK_HINT) : null;
+    try {
+      let old = rows.find((r) => r.phone_e164 === p);
+      let created: ApiResult = {};
+      if (!old) {
+        created = await adminCall("admin_create_invitation", {
+          p_event_id: event.id, p_full_name: n, p_guest_category: "vip", p_phone: p, p_email: m || null,
+        });
+        if (created.code === "duplicate_active_phone") old = (await loadRows(event.id)).find((r) => r.phone_e164 === p);
+        if (!old && !created?.ok) throw new Refused(CODES[created?.code || ""] || "لم تُجهز الدعوة. حاولي مرة أخرى.");
+      }
+      if (old) {
+        await call("admin_update_invitation", { p_invitation_id: old.id, p_full_name: n, p_email: m });
+        const kept = old.message_text ? old.message_text.split(old.full_name).join(n) : draft && fillTemplate(draft, n, "{الرابط}");
+        openTarget({ id: old.id, name: n, phone: p, email: m, link: await reveal(old.id) }, kept);
+        savedMessage.current = old.message_text;
+        setStatus("الرقم مسجل من قبل، فحدثنا بياناته دون تكرار.");
+      } else {
+        openTarget(
+          { id: Number(created.invitation_id), name: n, phone: p, email: m, link: guestLink(String(created.invite_token)) },
+          draft && fillTemplate(draft, n, "{الرابط}"),
+        );
+        savedMessage.current = null;
+        setStatus("الدعوة جاهزة. راجعي الرسالة ثم أرسليها.");
+      }
+      if (window.innerWidth <= 760) messageRef.current?.scrollIntoView({ block: "start" });
+      await loadRows(event.id);
+    } catch (err) {
+      report(err, setStatus);
+    }
+    setBusy(false);
+  };
+
+  const ready = () => {
+    if (!target) setStatus("اكتبي البيانات ثم اضغطي «تجهيز الدعوة» أولًا.");
+    else if (!text.trim()) textRef.current?.focus();
+    else return true;
+    return false;
+  };
+
+  const markSent = async (channel: "whatsapp" | "email") => {
+    if (!target) return;
+    const { id } = target;
+    try {
+      await call(channel === "whatsapp" ? "admin_mark_whatsapp_status" : "admin_mark_email_status", { p_invitation_id: id, p_status: "sent" });
+      setRows((all) => all.map((r) => (r.id === id ? { ...r, [`${channel}_send_status`]: "sent", [`${channel}_sent_at`]: new Date().toISOString() } : r)));
+    } catch (e) {
+      report(e, setStatus);
+    }
+  };
+
+  const saveTemplate = async (value: string, done: string) => {
+    if (!event) return;
+    setBusy(true);
+    try {
+      await call("admin_update_event_details", { p_event_id: event.id, p_whatsapp_template: value });
+      if (target && savedMessage.current !== null) {
+        await call("admin_save_invitation_message", { p_invitation_id: target.id, p_message: null });
+        setRows((all) => all.map((r) => (r.id === target.id ? { ...r, message_text: null } : r)));
+      }
+      savedMessage.current = null;
+      setEvent({ ...event, whatsapp_template: value || null });
+      setText(fillTemplate(value || DEFAULT_TEMPLATE, shownName, shownLink));
+      setStatus(done);
+    } catch (e) {
+      report(e, setStatus);
+    }
+    setBusy(false);
+  };
+
+  const openRow = async (r: InvitationRow) => {
+    setListNote("");
+    try {
+      const link = await reveal(r.id);
+      setName(r.full_name);
+      setPhone(`+${r.phone_e164}`);
+      setEmail(r.email || "");
+      setErrors({ name: "", phone: "", email: "" });
+      openTarget({ id: r.id, name: r.full_name, phone: r.phone_e164 || "", email: r.email || "", link }, r.message_text);
+      setStatus("");
+      setTab(0);
+      window.scrollTo(0, 0);
+    } catch (e) {
+      report(e, setListNote);
+    }
+  };
+
+  /** النافذة تُفتح مع الضغطة نفسها حتى لا يمنعها المتصفح، ثم يوضع فيها الرابط. */
+  const openGuestPage = async (link: () => Promise<string>, show: (t: string) => void) => {
+    const w = window.open("", "_blank");
+    if (w) w.opener = null;
+    try {
+      const url = await link();
+      if (w) w.location.replace(url);
+      else show("منع المتصفح فتح الصفحة. اسمحي بالنوافذ المنبثقة ثم حاولي مرة أخرى.");
+    } catch (e) {
+      w?.close();
+      report(e, show);
+    }
+  };
+
+  const remove = async (r: InvitationRow) => {
+    if (confirming !== r.id) return setConfirming(r.id);
+    setConfirming(0);
+    try {
+      await call("admin_cancel_invitation", { p_invitation_id: r.id, p_reason: "حذف من لوحة الإدارة" });
+      setRows((all) => all.filter((x) => x.id !== r.id));
+      if (target?.id === r.id) {
+        setTarget(null);
+        savedMessage.current = null;
+        setName(""); setPhone(""); setEmail("");
+        setText(fillTemplate(template, NAME_HINT, LINK_HINT));
+        setStatus("");
+      }
+      setListNote("حُذفت الدعوة، ولم يعد رابطها يعمل.");
+    } catch (e) {
+      report(e, setListNote);
+    }
+  };
+
+  const shown = useMemo(() => {
+    const q = query.trim();
+    const digits = cleanPhone(q).replace(/^(?:\+|00)?(?:966)?0?/, "");
+    return rows.filter((r) =>
+      (!filter || statusOf(r) === filter) &&
+      (!q || r.full_name.includes(q) || (digits.length > 0 && (r.phone_e164 || "").slice(3).includes(digits))));
+  }, [rows, query, filter]);
+
+  const copyTable = async () => {
+    const cell = (v: string) => {
+      const c = v.replace(/[\t\r\n]+/g, " ");
+      return /^[=+\-@]/.test(c) ? `'${c}` : c;
+    };
+    const table = [
+      ["الاسم", "الجوال", "الحالة", "آخر تحديث", "ملاحظة"],
+      ...shown.map((r) => [r.full_name, r.phone_e164 || "", statusOf(r), stampLabel(updatedAt(r)), r.rsvp_note || ""]),
+    ].map((r) => r.map(cell).join("\t")).join("\n");
+    setListNote((await copyText(table)) ? "نُسخ الجدول. الصقيه في إكسل." : "تعذر النسخ التلقائي.");
+  };
+
+  const root = `mz${IS_PREVIEW ? " preview" : ""}`;
+  const version = <p className="ver">مراس أثر الموسم | نون متحد، الإصدار {APP_VERSION}</p>;
+
+  if (stage !== "ready" || !event) {
+    return (
+      <div className={root}>
+        {stage === "login" ? (
+          <SignIn notice={notice} onDone={() => { setNotice(""); start(); }} />
+        ) : (
+          <main className="gate">
+            <div className="state" aria-live="polite">
+              <h2>{stage === "error" ? "تعذر فتح اللوحة" : "نفتح اللوحة…"}</h2>
+              {stage === "error" && <><p>{notice}</p><button type="button" onClick={start}>إعادة المحاولة</button></>}
+            </div>
+          </main>
+        )}
+        {version}
+      </div>
+    );
+  }
+
+  const phoneHint = phone ? phoneProblem(phone) : "";
+  const phoneNote = errors.phone || phoneHint;
+  const count = (s: Status) => rows.filter((r) => statusOf(r) === s).length;
+
+  return (
+    <div className={root}>
+      <nav aria-label="أقسام اللوحة">
+        {TABS.map((t, i) => (
+          <button key={t} type="button" aria-pressed={tab === i} onClick={() => { setTab(i); setConfirming(0); setListNote(""); window.scrollTo(0, 0); }}>{t}</button>
+        ))}
+        {!IS_DEMO && <button className="out" type="button" onClick={async () => { await signOut(); setRows([]); setTarget(null); setName(""); setPhone(""); setEmail(""); setNotice(""); setStage("login"); }}>خروج</button>}
+      </nav>
+
+      {tab === 0 && (
+        <main id="send">
+          {IS_DEMO && <p className="note">بيانات وهمية محفوظة في هذا المتصفح فقط. لا تكتبي بيانات ضيوف حقيقيين.</p>}
+          <h1>دعوة خاصة جديدة</h1>
+          <p className="n">اكتبي الاسم والجوال، فتجهز الرسالة ورابط المدعو تلقائيًا.</p>
+          <div className="c">
+            <form onSubmit={prepare} noValidate>
+              <label htmlFor="nm">اسم المدعو مع اللقب</label>
+              <input id="nm" enterKeyHint="done" autoComplete="off" maxLength={NAME_MAX} placeholder="كما سيظهر على الدعوة" aria-describedby="e1" value={name}
+                onChange={(e) => { setName(e.target.value); setErrors({ ...errors, name: "" }); fieldChanged(); }} />
+              <div className="er" id="e1" aria-live="polite">{errors.name}</div>
+              <label htmlFor="ph" style={{ marginTop: 4 }}>رقم الجوال</label>
+              <input id="ph" inputMode="tel" dir="ltr" autoComplete="off" placeholder="05xxxxxxxx" style={{ textAlign: "right" }} aria-describedby="e2" value={phone}
+                onChange={(e) => {
+                  let v = cleanPhone(e.target.value);
+                  const typed = e.nativeEvent as InputEvent;
+                  // رقم زائد أثناء الكتابة لا يُضاف، أما الرقم الملصوق فلا يُقص بل يظهر التنبيه
+                  if (typed.inputType === "insertText" && typed.data?.length === 1 && phoneProblem(v).startsWith("الرقم أطول")) v = phone;
+                  setPhone(v);
+                  setErrors({ ...errors, phone: "" });
+                  if (v !== phone) fieldChanged();
+                }} />
+              <div className={/^(المتبقي|أكملي)/.test(phoneNote) && !errors.phone ? "n er" : "er"} id="e2" aria-live="polite">{phoneNote}</div>
+              <label htmlFor="em" style={{ marginTop: 4 }}>البريد الإلكتروني <small>اختياري، للإرسال بالبريد</small></label>
+              <input id="em" type="email" dir="ltr" autoComplete="off" style={{ textAlign: "right" }} aria-describedby="e3" value={email}
+                onChange={(e) => { setEmail(e.target.value); setErrors({ ...errors, email: "" }); fieldChanged(); }} />
+              <div className="er" id="e3" aria-live="polite">{errors.email}</div>
+              <button type="submit" style={{ width: "100%" }} disabled={busy}>تجهيز الدعوة</button>
+            </form>
+            <div>
+              <div className={`mh${editing ? " on" : ""}`} ref={messageRef}>
+                <label htmlFor="txt">نص الرسالة <small>{target && customised ? "معدّل لهذه الدعوة" : event.whatsapp_template ? "نص معتمد لكل الدعوات" : "يمكنك التعديل عليه"}</small></label>
+                <button className="q" type="button"
+                  onPointerDown={() => { wasEditing.current = editing; }}
+                  onClick={() => {
+                    const t = textRef.current;
+                    if (!t || wasEditing.current) { wasEditing.current = false; return; }
+                    t.focus();
+                    t.setSelectionRange(t.value.length, t.value.length);
+                  }}><Icon name="edit" size={18} />{editing ? "تم" : "تحرير"}</button>
+              </div>
+              <div className="msg">
+                <div className="bub">
+                  <div className="pv"><img src={INVITE_IMAGE} alt="" /><div><b>لقاء الخبرات</b><br />دعوة خاصة، السبت 16 يناير 2027</div></div>
+                  <textarea id="txt" ref={textRef} value={text} onChange={(e) => setText(e.target.value)} onFocus={() => setEditing(true)} onBlur={() => { setEditing(false); saveMessage(); }} />
+                </div>
+              </div>
+              {(customised || event.whatsapp_template) && (
+                <div className="me">
+                  {customised && <button className="q" type="button" disabled={busy || !text.trim()} onClick={() => saveTemplate(toTemplate(text, shownName, shownLink), "اعتُمد النص. سيظهر في كل الدعوات باسم كل مدعو ورابطه.")}>اعتماد النص لكل الدعوات</button>}
+                  <button className="q" type="button" disabled={busy} onClick={() => saveTemplate("", "عاد النص الأصلي.")}>استعادة النص الأصلي</button>
+                </div>
+              )}
+              <p className="er" id="tw" aria-live="polite">{!text.trim() ? "الرسالة فارغة." : text.includes(shownLink) ? "" : "تنبيه: رابط الدعوة غير موجود في النص، ولن يتمكن المدعو من فتح دعوته."}</p>
+              <div className="ac" style={{ opacity: target ? 1 : 0.5 }}>
+                <a className="b w" target="_blank" rel="noopener noreferrer" role="button" tabIndex={0}
+                  href={target ? `https://wa.me/${target.phone}?text=${encodeURIComponent(text)}` : undefined}
+                  onClick={(e) => {
+                    if (!ready()) return e.preventDefault();
+                    saveMessage();
+                    markSent("whatsapp");
+                    setStatus("فُتح واتساب على رقم المدعو. اضغطي إرسال هناك.");
+                  }}>إرسال عبر واتساب</a>
+                <button className="q" type="button" onClick={async () => {
+                  if (!ready()) return;
+                  saveMessage();
+                  setStatus((await copyText(text)) ? "نُسخت الرسالة." : "تعذر النسخ التلقائي. حددي النص وانسخيه يدويًا.");
+                }}>نسخ الرسالة</button>
+                <a className="b q" role="button" tabIndex={0}
+                  href={target?.email ? `mailto:${encodeURIComponent(target.email)}?subject=${encodeURIComponent("دعوة خاصة: لقاء الخبرات")}&body=${encodeURIComponent(text)}` : undefined}
+                  onClick={(e) => {
+                    if (!ready()) return e.preventDefault();
+                    if (!target?.email) { e.preventDefault(); return setStatus("أضيفي البريد الإلكتروني أولًا."); }
+                    saveMessage();
+                    markSent("email");
+                    setStatus("إن لم يفتح برنامج البريد، انسخي الرسالة وأرسليها يدويًا.");
+                  }}>إرسال بالبريد</a>
+                <button className="q" type="button" onClick={() => { if (ready() && target) openGuestPage(async () => target.link, setStatus); }}>معاينة صفحته</button>
+              </div>
+              <p className="n" aria-live="polite" style={{ marginTop: 10 }}>{status}</p>
+            </div>
+          </div>
+        </main>
+      )}
+
+      {tab === 1 && (
+        <main id="list">
+          <h1>المدعوون والردود</h1>
+          <div className="su">
+            <div><b>{rows.length}</b>الكل</div>
+            <div><b>{count("تأكيد")}</b>تأكيد</div>
+            <div><b>{count("بانتظار الرد")}</b>بانتظار الرد</div>
+            <div><b>{count("اعتذار")}</b>اعتذار</div>
+            <div><b>{count("لم ترسل")}</b>لم ترسل</div>
+          </div>
+          <div className="fl">
+            <input type="search" placeholder="بحث بالاسم أو الجوال" aria-label="بحث" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <select aria-label="تصفية بالحالة" value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="">كل الحالات</option>
+              {STATUSES.map((s) => <option key={s}>{s}</option>)}
+            </select>
+            <button className="q" type="button" onClick={copyTable}>نسخ الجدول لإكسل</button>
+          </div>
+          <table>
+            <thead><tr><th>المدعو</th><th>الحالة</th><th>آخر تحديث</th><th>إجراء</th></tr></thead>
+            <tbody>
+              {shown.map((r) => {
+                const s = statusOf(r);
+                return (
+                  <tr key={r.id}>
+                    <td>
+                      <b>{r.full_name}</b>
+                      {r.phone_e164 && <small dir="ltr" style={{ textAlign: "right" }}>+{r.phone_e164}</small>}
+                      {r.rsvp_status === "declined" && r.rsvp_note && <small>{r.rsvp_note}</small>}
+                      {r.checked_in_at && <small className="done">حضر اللقاء</small>}
+                    </td>
+                    <td><span className={`s${s === "تأكيد" ? " y1" : s === "اعتذار" ? " n1" : ""}`}>{s}</span></td>
+                    <td className="n">{stampLabel(updatedAt(r))}</td>
+                    <td>
+                      <button className="q" type="button" onClick={() => openGuestPage(() => reveal(r.id), setListNote)}>صفحته</button>
+                      <button className="q" type="button" onClick={() => openRow(r)}>الرسالة</button>
+                      <button className="q" type="button" onClick={() => remove(r)}>{confirming === r.id ? "تأكيد الحذف" : "حذف"}</button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!shown.length && <tr><td colSpan={4}>{rows.length ? "لا نتائج مطابقة." : "لم تُضف أي دعوة بعد."}</td></tr>}
+            </tbody>
+          </table>
+          <p className="n" aria-live="polite" style={{ marginTop: 12 }}>{listNote}</p>
+        </main>
+      )}
+
+      {tab === 2 && <QrWindow event={event} onSaved={async () => { await loadEvent(); }} />}
+      {version}
+    </div>
+  );
+}

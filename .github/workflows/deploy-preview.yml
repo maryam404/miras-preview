@@ -40,9 +40,9 @@ jobs:
         env:
           PAGES_BASE_PATH: /miras-preview
           NEXT_PUBLIC_MIRAS_PREVIEW: "1"
-          # متغيرات عامة للمستودع (Variables). تبقى فارغة حتى اعتماد مشروع التجربة
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.MIRAS_PREVIEW_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MIRAS_PREVIEW_SUPABASE_PUBLISHABLE_KEY }}
+          # قيمتان عامتان تظهران في الموقع نفسه: عنوان مشروع التجربة ومفتاحه العام (publishable). لا يوضع هنا أي مفتاح سري
+          NEXT_PUBLIC_SUPABASE_URL: https://myjluucsvdamdwyixcsr.supabase.co
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_kQxc1UT_30N5OOD6PL4SdA_uYI5LXAt
 
       # يسمح بمشروع Supabase التجريبي وحده، ويرفض Apps Script وأي مشروع آخر وأي مفتاح سري
       - name: Audit built output for forbidden production connections
@@ -50,7 +50,7 @@ jobs:
           node --test scripts/audit-preview-output.test.mjs
           node scripts/audit-preview-output.mjs out
         env:
-          MIRAS_PREVIEW_SUPABASE_URL: ${{ vars.MIRAS_PREVIEW_SUPABASE_URL }}
+          MIRAS_PREVIEW_SUPABASE_URL: https://myjluucsvdamdwyixcsr.supabase.co
 
       - name: Add .nojekyll
         run: touch out/.nojekyll

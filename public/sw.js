@@ -17,7 +17,8 @@ const SCOPE_ID =
     ? "root"
     : SCOPE_PATH.replace(/^\/+|\/+$/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-");
 
-const VERSION = "v1";
+// رقم إصدار الموقع نفسه (lib/version.ts)
+const VERSION = "1.01";
 const CACHE_PREFIX = `miras-sw-${SCOPE_ID}-`;
 const PAGES_CACHE = `${CACHE_PREFIX}pages-${VERSION}`;
 const ASSETS_CACHE = `${CACHE_PREFIX}assets-${VERSION}`;
@@ -58,6 +59,9 @@ const isInScope = (pathname) => {
   const baseWithoutSlash = SCOPE_PATH.slice(0, -1);
   return pathname === baseWithoutSlash || pathname === SCOPE_PATH || pathname.startsWith(SCOPE_PATH);
 };
+
+// صفحتا الدعوة والإدارة لا تُخزّنان ولا تُعترضان (lib/private-paths.ts)
+const isPrivate = (pathname) => /^(invite|admin)(\/|$)/.test(pathname.slice(SCOPE_PATH.length));
 
 // تخزين أصل واحد بأمان: من الذاكرة إلى Cache First (إفشال مورد واحد لا يُفشل التثبيت)
 const preCacheAsset = async (cache, url) => {
@@ -189,6 +193,7 @@ self.addEventListener("fetch", (event) => {
   const sameOrigin = url.origin === self.location.origin;
   const sameOriginInScope = sameOrigin && isInScope(url.pathname);
   if (!sameOriginInScope && !isAssetHost(url.hostname)) return;
+  if (sameOriginInScope && isPrivate(url.pathname)) return;
 
   // ===== الصفحات (HTML): Network First =====
   if (request.mode === "navigate") {
