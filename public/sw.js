@@ -18,7 +18,7 @@ const SCOPE_ID =
     : SCOPE_PATH.replace(/^\/+|\/+$/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-");
 
 // رقم إصدار الموقع نفسه (lib/version.ts)
-const VERSION = "1.01";
+const VERSION = "1.01.1";
 const CACHE_PREFIX = `miras-sw-${SCOPE_ID}-`;
 const PAGES_CACHE = `${CACHE_PREFIX}pages-${VERSION}`;
 const ASSETS_CACHE = `${CACHE_PREFIX}assets-${VERSION}`;

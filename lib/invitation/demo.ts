@@ -37,6 +37,7 @@ function row(id: number, name: string, extra: Partial<DemoRow> = {}): DemoRow {
     email_sent_at: null,
     message_text: null,
     checked_in_at: null,
+    created_by_name: "حساب تجريبي",
     created_at: `2026-12-30T0${id}:00:00+03:00`,
     token: `inv_demo-guest-number-000${id}`,
     active: true,
@@ -153,6 +154,7 @@ export function demoCall(name: string, a: any): unknown {
   if (!r || !r.active) return fail("not_found");
   switch (name) {
     case "admin_update_invitation":
+      if (!a.p_confirm_replace && (a.p_full_name !== r.full_name || (a.p_email || null) !== r.email)) return fail("confirm_replace_required");
       r.full_name = a.p_full_name;
       r.email = a.p_email || null;
       return done({ ok: true });

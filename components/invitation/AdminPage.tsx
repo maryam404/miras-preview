@@ -13,6 +13,10 @@ import { IS_PREVIEW } from "@/lib/preview";
 import { APP_VERSION } from "@/lib/version";
 import Icon from "./Icon";
 
+/** زر «حضور تجريبي» يدخل في بناء موقع التجربة وحده. الشرط مكتوب هنا مباشرة ليحذفه البناء الرسمي مع ملفه. */
+const TrialCheckin: typeof import("./TrialCheckin").default | null =
+  process.env.NEXT_PUBLIC_MIRAS_PREVIEW === "1" ? require("./TrialCheckin").default : null;
+
 const NAME_HINT = "[اسم المدعو]";
 const LINK_HINT = "[رابط الدعوة]";
 const PAGE = 200;
@@ -27,14 +31,16 @@ const CODES: Record<string, string> = {
   message_too_long: "النص أطول من المسموح.",
   invitation_cancelled: "هذه الدعوة محذوفة.",
   not_found: "الدعوة غير موجودة.",
+  confirm_replace_required: "لم تتغير البيانات المسجلة. أكدي الاستبدال أولًا.",
 };
 
-type Status = "لم ترسل" | "بانتظار الرد" | "تأكيد" | "اعتذار";
-const STATUSES: Status[] = ["لم ترسل", "بانتظار الرد", "تأكيد", "اعتذار"];
+type Status = "لم ترسل" | "بانتظار الرد" | "تأكيد" | "حضر" | "اعتذار";
+const STATUSES: Status[] = ["لم ترسل", "بانتظار الرد", "تأكيد", "حضر", "اعتذار"];
 const statusOf = (r: InvitationRow): Status =>
-  r.rsvp_status === "confirmed" ? "تأكيد"
-    : r.rsvp_status === "declined" ? "اعتذار"
-      : r.whatsapp_send_status === "sent" || r.email_send_status === "sent" ? "بانتظار الرد" : "لم ترسل";
+  r.checked_in_at ? "حضر"
+    : r.rsvp_status === "confirmed" ? "تأكيد"
+      : r.rsvp_status === "declined" ? "اعتذار"
+        : r.whatsapp_send_status === "sent" || r.email_send_status === "sent" ? "بانتظار الرد" : "لم ترسل";
 const updatedAt = (r: InvitationRow) =>
   [r.created_at, r.rsvp_at, r.whatsapp_sent_at, r.email_sent_at, r.checked_in_at]
     .filter((v): v is string => Boolean(v))
@@ -101,6 +107,15 @@ interface Target {
   link: string;
 }
 
+/** رقم مسجل من قبل: ما كُتب الآن لا يُحفظ إلا بضغط زر الاستبدال. */
+interface Duplicate {
+  row: InvitationRow;
+  /** الاسم والبريد الجديدان، أو null لما لم يتغير. */
+  name: string | null;
+  email: string | null;
+  draft: string | null;
+}
+
 const riyadhInput = (iso: string | null) =>
   iso ? new Date(Date.parse(iso) + 3 * 3600_000).toISOString().slice(0, 16) : "";
 
@@ -151,6 +166,9 @@ export default function AdminPage() {
   const [event, setEvent] = useState<AdminEvent | null>(null);
   const [rows, setRows] = useState<InvitationRow[]>([]);
   const [tab, setTab] = useState(0);
+  const [role, setRole] = useState("");
+  /** المرسلة لا ترى ما يرفضه الخادم لها: الحذف ووقت الباركود والنص العام. */
+  const canManage = role === "super_admin" || role === "event_manager";
 
   // نموذج الإرسال
   const [name, setName] = useState("");
@@ -162,11 +180,14 @@ export default function AdminPage() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [duplicate, setDuplicate] = useState<Duplicate | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const messageRef = useRef<HTMLDivElement>(null);
   const wasEditing = useRef(false);
   /** آخر نص محفوظ للمدعو الحالي (بخانة الرابط)، لتجنب حفظ متكرر. */
   const savedMessage = useRef<string | null>(null);
+  /** آخر دعوة فُتحت: مسح بريدها عمدًا يختلف عن ترك الخانة فارغة لرقم كُتب من جديد. */
+  const lastOpened = useRef(0);
 
   // القائمة
   const [query, setQuery] = useState("");
@@ -186,6 +207,7 @@ export default function AdminPage() {
       setNotice(errorText(e));
       setRows([]);
       setTarget(null);
+      setDuplicate(null);
       setStage("login");
     } else show(explain(e));
   }, []);
@@ -222,6 +244,8 @@ export default function AdminPage() {
         return setStage("login");
       }
       await loadRows(e.id);
+      setRole(String((me.admin as { role?: string } | undefined)?.role || ""));
+      setTab(0);
       setText(fillTemplate(e.whatsapp_template || DEFAULT_TEMPLATE, NAME_HINT, LINK_HINT));
       setStage("ready");
     } catch (e) {
@@ -258,6 +282,7 @@ export default function AdminPage() {
 
   const openTarget = (t: Target, message: string | null) => {
     setTarget(t);
+    lastOpened.current = t.id;
     savedMessage.current = message;
     setText(fillTemplate(message || template, t.name, t.link));
   };
@@ -284,6 +309,7 @@ export default function AdminPage() {
   };
 
   const fieldChanged = () => {
+    setDuplicate(null);
     if (!target) return;
     setTarget(null);
     savedMessage.current = null;
@@ -309,21 +335,24 @@ export default function AdminPage() {
     // نص كُتب قبل تجهيز الدعوة يصبح نص هذا المدعو
     const draft = !target && customised && text.trim() ? toTemplate(text, NAME_HINT, LINK_HINT) : null;
     try {
-      let old = rows.find((r) => r.phone_e164 === p);
+      const registered = async () => (await loadRows(event.id)).find((r) => r.phone_e164 === p);
+      let old = rows.some((r) => r.phone_e164 === p) ? await registered() : undefined;
       let created: ApiResult = {};
       if (!old) {
         created = await adminCall("admin_create_invitation", {
           p_event_id: event.id, p_full_name: n, p_guest_category: "vip", p_phone: p, p_email: m || null,
         });
-        if (created.code === "duplicate_active_phone") old = (await loadRows(event.id)).find((r) => r.phone_e164 === p);
+        if (created.code === "duplicate_active_phone") old = await registered();
         if (!old && !created?.ok) throw new Refused(CODES[created?.code || ""] || "لم تُجهز الدعوة. حاولي مرة أخرى.");
       }
       if (old) {
-        await call("admin_update_invitation", { p_invitation_id: old.id, p_full_name: n, p_email: m });
-        const kept = old.message_text ? old.message_text.split(old.full_name).join(n) : draft && fillTemplate(draft, n, "{الرابط}");
-        openTarget({ id: old.id, name: n, phone: p, email: m, link: await reveal(old.id) }, kept);
-        savedMessage.current = old.message_text;
-        setStatus("الرقم مسجل من قبل، فحدثنا بياناته دون تكرار.");
+        if (target?.id === old.id) setStatus("الدعوة جاهزة. راجعي الرسالة ثم أرسليها.");
+        else {
+          const emailChanged = m !== (old.email || "") && (m !== "" || lastOpened.current === old.id);
+          setDuplicate({ row: old, name: n === old.full_name ? null : n, email: emailChanged ? m : null, draft });
+        }
+        setBusy(false);
+        return;
       } else {
         openTarget(
           { id: Number(created.invitation_id), name: n, phone: p, email: m, link: guestLink(String(created.invite_token)) },
@@ -332,6 +361,32 @@ export default function AdminPage() {
         savedMessage.current = null;
         setStatus("الدعوة جاهزة. راجعي الرسالة ثم أرسليها.");
       }
+      if (window.innerWidth <= 760) messageRef.current?.scrollIntoView({ block: "start" });
+      await loadRows(event.id);
+    } catch (err) {
+      report(err, setStatus);
+    }
+    setBusy(false);
+  };
+
+  /** يفتح دعوة الرقم المسجل: كما هي، أو بالبيانات الجديدة بعد تأكيد المرسلة. */
+  const openDuplicate = async (replace: boolean) => {
+    if (!duplicate || !event) return;
+    const { row, draft } = duplicate;
+    const n = (replace && duplicate.name) || row.full_name;
+    const m = replace && duplicate.email !== null ? duplicate.email : row.email || "";
+    setBusy(true);
+    try {
+      if (replace) await call("admin_update_invitation", { p_invitation_id: row.id, p_full_name: n, p_email: m, p_confirm_replace: true });
+      const kept = row.message_text ? row.message_text.split(row.full_name).join(n) : draft && fillTemplate(draft, n, "{الرابط}");
+      const link = await reveal(row.id);
+      setName(n);
+      setPhone(`+${row.phone_e164}`);
+      setEmail(m);
+      openTarget({ id: row.id, name: n, phone: row.phone_e164 || "", email: m, link }, kept);
+      savedMessage.current = row.message_text;
+      setDuplicate(null);
+      setStatus(replace ? "حُدّثت البيانات، ورابط الدعوة لم يتغير." : "فُتحت الدعوة المسجلة كما هي.");
       if (window.innerWidth <= 760) messageRef.current?.scrollIntoView({ block: "start" });
       await loadRows(event.id);
     } catch (err) {
@@ -385,6 +440,7 @@ export default function AdminPage() {
       setPhone(`+${r.phone_e164}`);
       setEmail(r.email || "");
       setErrors({ name: "", phone: "", email: "" });
+      setDuplicate(null);
       openTarget({ id: r.id, name: r.full_name, phone: r.phone_e164 || "", email: r.email || "", link }, r.message_text);
       setStatus("");
       setTab(0);
@@ -441,8 +497,8 @@ export default function AdminPage() {
       return /^[=+\-@]/.test(c) ? `'${c}` : c;
     };
     const table = [
-      ["الاسم", "الجوال", "الحالة", "آخر تحديث", "ملاحظة"],
-      ...shown.map((r) => [r.full_name, r.phone_e164 || "", statusOf(r), stampLabel(updatedAt(r)), r.rsvp_note || ""]),
+      ["الاسم", "الجوال", "الحالة", "آخر تحديث", "ملاحظة", "بواسطة"],
+      ...shown.map((r) => [r.full_name, r.phone_e164 || "", statusOf(r), stampLabel(updatedAt(r)), r.rsvp_note || "", r.created_by_name || ""]),
     ].map((r) => r.map(cell).join("\t")).join("\n");
     setListNote((await copyText(table)) ? "نُسخ الجدول. الصقيه في إكسل." : "تعذر النسخ التلقائي.");
   };
@@ -475,10 +531,10 @@ export default function AdminPage() {
   return (
     <div className={root}>
       <nav aria-label="أقسام اللوحة">
-        {TABS.map((t, i) => (
+        {TABS.map((t, i) => (i === 2 && !canManage ? null :
           <button key={t} type="button" aria-pressed={tab === i} onClick={() => { setTab(i); setConfirming(0); setListNote(""); window.scrollTo(0, 0); }}>{t}</button>
         ))}
-        {!IS_DEMO && <button className="out" type="button" onClick={async () => { await signOut(); setRows([]); setTarget(null); setName(""); setPhone(""); setEmail(""); setNotice(""); setStage("login"); }}>خروج</button>}
+        {!IS_DEMO && <button className="out" type="button" onClick={async () => { await signOut(); setRows([]); setTarget(null); setDuplicate(null); setRole(""); setName(""); setPhone(""); setEmail(""); setNotice(""); setStage("login"); }}>خروج</button>}
       </nav>
 
       {tab === 0 && (
@@ -509,6 +565,24 @@ export default function AdminPage() {
                 onChange={(e) => { setEmail(e.target.value); setErrors({ ...errors, email: "" }); fieldChanged(); }} />
               <div className="er" id="e3" aria-live="polite">{errors.email}</div>
               <button type="submit" style={{ width: "100%" }} disabled={busy}>تجهيز الدعوة</button>
+              {duplicate && (
+                <div className="dup" role="alert">
+                  <p><b>هذا الرقم مسجل باسم {duplicate.row.full_name}</b></p>
+                  <button type="button" disabled={busy} onClick={() => openDuplicate(false)}>فتح الدعوة الموجودة</button>
+                  {(duplicate.name !== null || duplicate.email !== null) && (
+                    <>
+                      <p className="n">
+                        لم نغيّر البيانات المسجلة. ما كتبته الآن:
+                        {duplicate.name !== null && <><br />الاسم: {duplicate.name}</>}
+                        {duplicate.email !== null && <><br />البريد: {duplicate.email ? <bdi dir="ltr">{duplicate.email}</bdi> : "حذف البريد المسجل"}</>}
+                      </p>
+                      <button className="q" type="button" disabled={busy} onClick={() => openDuplicate(true)}>
+                        {duplicate.email === null ? "استبدال الاسم" : duplicate.name === null ? "استبدال البريد" : "استبدال الاسم والبريد"}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </form>
             <div>
               <div className={`mh${editing ? " on" : ""}`} ref={messageRef}>
@@ -528,7 +602,7 @@ export default function AdminPage() {
                   <textarea id="txt" ref={textRef} value={text} onChange={(e) => setText(e.target.value)} onFocus={() => setEditing(true)} onBlur={() => { setEditing(false); saveMessage(); }} />
                 </div>
               </div>
-              {(customised || event.whatsapp_template) && (
+              {canManage && (customised || event.whatsapp_template) && (
                 <div className="me">
                   {customised && <button className="q" type="button" disabled={busy || !text.trim()} onClick={() => saveTemplate(toTemplate(text, shownName, shownLink), "اعتُمد النص. سيظهر في كل الدعوات باسم كل مدعو ورابطه.")}>اعتماد النص لكل الدعوات</button>}
                   <button className="q" type="button" disabled={busy} onClick={() => saveTemplate("", "عاد النص الأصلي.")}>استعادة النص الأصلي</button>
@@ -572,6 +646,7 @@ export default function AdminPage() {
           <div className="su">
             <div><b>{rows.length}</b>الكل</div>
             <div><b>{count("تأكيد")}</b>تأكيد</div>
+            <div><b>{count("حضر")}</b>حضر</div>
             <div><b>{count("بانتظار الرد")}</b>بانتظار الرد</div>
             <div><b>{count("اعتذار")}</b>اعتذار</div>
             <div><b>{count("لم ترسل")}</b>لم ترسل</div>
@@ -595,14 +670,18 @@ export default function AdminPage() {
                       <b>{r.full_name}</b>
                       {r.phone_e164 && <small dir="ltr" style={{ textAlign: "right" }}>+{r.phone_e164}</small>}
                       {r.rsvp_status === "declined" && r.rsvp_note && <small>{r.rsvp_note}</small>}
-                      {r.checked_in_at && <small className="done">حضر اللقاء</small>}
+                      {r.created_by_name && <small>بواسطة: {r.created_by_name}</small>}
                     </td>
-                    <td><span className={`s${s === "تأكيد" ? " y1" : s === "اعتذار" ? " n1" : ""}`}>{s}</span></td>
+                    <td><span className={`s${s === "تأكيد" ? " y1" : s === "حضر" ? " v1" : s === "اعتذار" ? " n1" : ""}`}>{s}</span>{r.checked_in_at && <small className="done">{stampLabel(r.checked_in_at)}</small>}</td>
                     <td className="n">{stampLabel(updatedAt(r))}</td>
                     <td>
                       <button className="q" type="button" onClick={() => openGuestPage(() => reveal(r.id), setListNote)}>صفحته</button>
                       <button className="q" type="button" onClick={() => openRow(r)}>الرسالة</button>
-                      <button className="q" type="button" onClick={() => remove(r)}>{confirming === r.id ? "تأكيد الحذف" : "حذف"}</button>
+                      {TrialCheckin && !IS_DEMO && role === "super_admin" && r.rsvp_status === "confirmed" && (
+                        <TrialCheckin row={r} onNote={setListNote} onError={(e) => report(e, setListNote)}
+                          onChange={(id, at) => setRows((all) => all.map((x) => (x.id === id ? { ...x, checked_in_at: at } : x)))} />
+                      )}
+                      {canManage && <button className="q" type="button" onClick={() => remove(r)}>{confirming === r.id ? "تأكيد الحذف" : "حذف"}</button>}
                     </td>
                   </tr>
                 );
@@ -614,7 +693,7 @@ export default function AdminPage() {
         </main>
       )}
 
-      {tab === 2 && <QrWindow event={event} onSaved={async () => { await loadEvent(); }} />}
+      {tab === 2 && canManage && <QrWindow event={event} onSaved={async () => { await loadEvent(); }} />}
       {version}
     </div>
   );

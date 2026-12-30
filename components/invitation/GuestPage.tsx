@@ -170,6 +170,9 @@ function calendarLink(event: GuestEvent) {
 }
 const place = (event: GuestEvent) => [event.venue_name, event.venue_address].filter(Boolean).join("، ");
 
+/** في موقع التجربة فقط: تحديث الصفحة المفتوحة بعد «حضور تجريبي». */
+const LIVE_REFRESH_MS = 5000;
+
 type Reply = "ask" | "apology" | "done";
 
 export default function GuestPage() {
@@ -221,6 +224,15 @@ export default function GuestPage() {
       document.removeEventListener("visibilitychange", wake);
     };
   }, [load]);
+
+  const confirmed = guest?.rsvp_status === "confirmed";
+  useEffect(() => {
+    if (!IS_PREVIEW || !confirmed || busy) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") load(true);
+    }, LIVE_REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [confirmed, busy, load]);
 
   const show = (next: "invite" | "card") => {
     setView(next);
@@ -340,10 +352,12 @@ export default function GuestPage() {
                   <a className="b o" href={calendarLink(event)} target="_blank" rel="noopener noreferrer">إضافة للتقويم</a>
                 </div>
               </div>
-              <div className="fw">
-                <p>{guest.rsvp_status === "declined" ? "نقدّر لك ردك الكريم، ونتطلع إلى لقائك قريبًا." : "أهلًا بك ضيفًا كريمًا، بحضورك يكتمل أثر اللقاء."}</p>
-                <span>نتشارك الخبرات.. لنصنع أثرًا مستدامًا</span>
-              </div>
+              {guest.rsvp_status !== "declined" && (
+                <div className="fw">
+                  <p>أهلًا بك ضيفًا كريمًا، بحضورك يكتمل أثر اللقاء.</p>
+                  <span>نتشارك الخبرات.. لنصنع أثرًا مستدامًا</span>
+                </div>
+              )}
 
               {mode === "ask" && (
                 <div ref={askRef} role="group" aria-label="الرد على الدعوة" className="tw">
@@ -367,7 +381,7 @@ export default function GuestPage() {
 
               {mode === "done" && guest.rsvp_status === "confirmed" && (
                 <div className="okb">
-                  <p><Icon name="check" />تم تأكيد حضورك</p>
+                  <p><Icon name="check" />{guest.checked_in ? "تم تسجيل حضورك في القاعة" : "تم تأكيد حضورك"}</p>
                   <div className="tw"><button className="y" type="button" onClick={() => show("card")}>فتح بطاقة الدخول</button></div>
                 </div>
               )}

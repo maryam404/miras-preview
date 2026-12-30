@@ -48,4 +48,6 @@ export interface InvitationRow {
   message_text: string | null;
   checked_in_at: string | null;
   created_at: string;
+  /** اسم من أنشأ الدعوة كما يظهر في اللوحة. */
+  created_by_name: string | null;
 }

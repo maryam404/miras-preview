@@ -657,7 +657,7 @@
 }
 .mz .su {
   display: grid;
-  grid-template-columns: repeat(5,minmax(0,1fr));
+  grid-template-columns: repeat(6,minmax(0,1fr));
   margin: 18px 0;
   background: var(--p);
   color: #fff;
@@ -731,6 +731,10 @@
 .mz .fl {
   grid-template-columns: minmax(0,1fr);
 }
+.mz .su {
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  row-gap: 10px;
+}
 .mz .su b {
   font-size: 25px;
 }
@@ -767,7 +771,13 @@
 .mz .ver { text-align: center; font-size: 13px; color: var(--mu); padding: 0 16px 24px; }
 .mz .state { text-align: center; padding: 34px 8px; }
 .mz .state p { margin: 10px 0 18px; }
-.mz td .done { color: #17703c; }
+.mz td .done { color: #17703c; margin-top: 4px; }
+.mz .s.v1 { background: #17703c; color: #fff; }
+.mz td button { vertical-align: middle; }
+.mz td .ic { display: inline-flex; align-items: center; gap: 6px; }
+.mz .dup { background: #f6f1ee; border-radius: 14px; padding: 14px; margin-top: 14px; }
+.mz .dup button { width: 100%; margin-top: 10px; }
+.mz .dup .n { margin-top: 12px; overflow-wrap: anywhere; }
 .mz .win { max-width: 460px; }
 .mz .win button { width: 100%; margin-top: 18px; }
 /* إعادة ما تلغيه الأنماط العامة للموقع حتى يطابق النموذج */
