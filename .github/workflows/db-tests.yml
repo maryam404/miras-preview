@@ -1,10 +1,12 @@
 name: Database tests (manual, isolated local Supabase)
 
-# Manual-only workflow: never runs on push, pull_request, schedule, or release.
+# Runs manually, or on a push to test/1.01 only. It never builds or deploys the site.
 # It starts a throwaway Supabase stack inside the GitHub-hosted runner's Docker
 # and never uses production credentials, secrets, or remote Supabase projects.
 on:
   workflow_dispatch:
+  push:
+    branches: ["test/1.01"]
 
 permissions:
   contents: read
@@ -86,6 +88,11 @@ jobs:
         run: |
           psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
             -f supabase/tests/05_schedule_sync_and_links_preserved.sql
+
+      - name: Run SQL suite 06 — invitation launch 1.01
+        run: |
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/06_invitation_launch.sql
 
       - name: Run two-session concurrency suite 03
         env:
