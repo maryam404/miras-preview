@@ -94,10 +94,25 @@ jobs:
           psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
             -f supabase/tests/06_invitation_launch.sql
 
+      - name: Run SQL suite 07 — duplicate guard and creator name 1.01.1
+        run: |
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/07_duplicate_guard_and_creator.sql
+
       - name: Run two-session concurrency suite 03
         env:
           MIRAS_CONFIRM_LOCAL_TEST_DB: YES
         run: node supabase/tests/03_concurrency_and_checkin_tests.mjs
+
+      # دوال التجربة تُضاف بعد نجاح الاختبارات الرسمية، لأنها ليست من الترحيلات
+      - name: Apply trial-only check-in functions and test them
+        run: |
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction \
+            -f supabase/preview-only/trial_checkin.sql
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+            -f supabase/preview-only/trial_checkin.test.sql
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+            -f supabase/preview-only/trial_checkin_remove.sql
 
       - name: Stop local Supabase stack
         if: always()
