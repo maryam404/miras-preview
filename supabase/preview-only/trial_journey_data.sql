@@ -1,7 +1,10 @@
 -- ============================================================================
--- TRIAL PROJECT ONLY: sample workshops, questions and certificate texts.
--- Everything here is an example taken from the approved prototype and is shown
--- to the guest with the word «مثال». Never run it on the official project.
+-- TRIAL PROJECT ONLY: the eight sessions with sample questions and certificate
+-- texts (release 1.02.1). Replaces the 1.02 sample workshops.
+-- Progress of trial guests inside the replaced sample workshops goes with them.
+-- Invitations, links, replies and hall check-ins are not touched.
+-- Questions and certificates are examples (is_sample). Seats are not decided yet,
+-- so capacity stays empty. Never run it on the official project.
 -- Remove with: trial_journey_remove.sql
 -- ============================================================================
 do $$
@@ -11,20 +14,35 @@ declare
   v_row record;
 begin
   select id into strict v_event from miras_private.events where season_event_id = 9;
-  if exists (select 1 from miras_private.workshops where event_id = v_event) then
-    raise exception 'trial_data_refused: workshops already exist';
+  if exists (select 1 from miras_private.workshops where not is_sample) then
+    raise exception 'trial_data_refused: real sessions already exist';
   end if;
+  if exists (select 1 from miras_private.workshop_registrations r
+             where r.attended_at is not null and r.device_label is distinct from 'preview_only_trial') then
+    raise exception 'trial_data_refused: a real attendance exists in a sample session';
+  end if;
+
+  delete from miras_private.journey_notices n
+   using miras_private.workshops s where split_part(n.notice_key, ':', 2) = s.id::text;
+  delete from miras_private.workshop_registrations;
+  delete from miras_private.workshops;
+  delete from miras_private.certificate_templates where is_sample;
 
   for v_row in
     select * from (values
-      ('ورشة مثال 1', 'غرفة التدريب 1', '2027-01-16 11:00:00+03'::timestamptz, '2027-01-16 12:00:00+03'::timestamptz, 30),
-      -- 0 seats: full for everyone except VIP guests
-      ('ورشة مثال 2', 'غرفة التدريب 2', '2027-01-16 11:00:00+03', '2027-01-16 12:00:00+03', 0),
-      ('ورشة مثال 3', 'غرفة التدريب 1', '2027-01-16 12:30:00+03', '2027-01-16 13:30:00+03', 30)
-    ) t(title, room, starts_at, ends_at, capacity)
+      ('workshop', 'تصميم رحلة الحاج وتحسين نقاط الخدمة', 'مقدمة الجلسة 1', 'قاعة 1', '10:00', '12:00'),
+      ('workshop', 'بناء إجراءات مؤشرات وجودة الأداء (المراجعة الداخلية)', 'مقدمة الجلسة 2', 'قاعة 2', '10:00', '12:00'),
+      ('workshop', 'تحويل الفكرة إلى مبادرة قابلة للتطبيق', 'مقدمة الجلسة 3', 'قاعة 1', '13:00', '15:00'),
+      ('workshop', 'إدارة فرق العمل وجودة الأداء', 'مقدمة الجلسة 4', 'قاعة 2', '13:00', '15:00'),
+      ('paper', 'إثراء تجربة الحاج الثقافية', 'مقدمة الجلسة 5', 'المسرح', '10:30', '11:30'),
+      ('paper', 'من الاحتياج الميداني إلى المبادرة النوعية', 'مقدمة الجلسة 6', 'المسرح', '11:30', '12:30'),
+      ('paper', 'التقنية في تجويد الخدمة', 'مقدمة الجلسة 7', 'المسرح', '13:00', '14:00'),
+      ('paper', 'الريادة والابتكار في تقديم الخدمة', 'مقدمة الجلسة 8', 'المسرح', '14:00', '15:00')
+    ) t(kind, title, presenter, room, starts, ends)
   loop
-    insert into miras_private.workshops (event_id, title, room, starts_at, ends_at, capacity, is_sample)
-    values (v_event, v_row.title, v_row.room, v_row.starts_at, v_row.ends_at, v_row.capacity, true)
+    insert into miras_private.workshops (event_id, kind, title, presenter, room, starts_at, ends_at, capacity, is_sample)
+    values (v_event, v_row.kind, v_row.title, v_row.presenter, v_row.room,
+      ('2027-01-16 ' || v_row.starts || ':00+03')::timestamptz, ('2027-01-16 ' || v_row.ends || ':00+03')::timestamptz, null, true)
     returning id into v_w;
 
     insert into miras_private.workshop_questions (workshop_id, sort_order, prompt, options, correct_index) values
@@ -38,6 +56,6 @@ begin
     (event_id, kind, heading, intro, statement, subtitle, date_line, is_sample) values
     (v_event, 'event', 'شهادة حضور', 'تشهد مراس أثر الموسم بأن', 'شرّفنا بحضور «لقاء الخبرات»',
       'لجودة الخدمات بمنشآت حجاج الداخل، الأقسام النسائية', 'السبت 16 يناير 2027، مكة المكرمة', true),
-    (v_event, 'workshop', 'شهادة ورشة', 'تشهد مراس أثر الموسم بأن', 'أكمل متطلبات «{الورشة}»',
-      'ضمن لقاء الخبرات', 'السبت 16 يناير 2027، مكة المكرمة', true);
+    (v_event, 'workshop', 'شهادة {النوع}', 'تشهد مراس أثر الموسم بأن', 'أكمل متطلبات «{الجلسة}»',
+      'تقديم {المقدمة}، ضمن لقاء الخبرات', 'السبت 16 يناير 2027، مكة المكرمة', true);
 end $$;

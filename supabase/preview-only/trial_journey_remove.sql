@@ -18,6 +18,7 @@ delete from miras_private.workshops where is_sample;
 delete from miras_private.certificate_templates where is_sample;
 
 drop function public.preview_only_journey_state(bigint);
+drop function public.preview_only_trial_session(bigint, bigint, boolean);
 drop function public.preview_only_trial_workshop(bigint, bigint);
 drop function public.preview_only_trial_open_evaluation(bigint);
 drop function public.preview_only_trial_reset(bigint);

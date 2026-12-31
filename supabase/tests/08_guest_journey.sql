@@ -92,7 +92,7 @@ begin
   -- The event is today: evaluation opens later, workshops are ahead
   update miras_private.events set start_at = now() - interval '1 hour', end_at = now() + interval '9 hours',
     checkin_opens_at = now() - interval '2 hours', checkin_closes_at = now() + interval '9 hours',
-    evaluation_opens_at = now() + interval '6 hours' where id = v_e;
+    evaluation_opens_at = now() + interval '6 hours', sessions_registration_open = true where id = v_e;
 
   insert into miras_private.workshops (event_id, title, room, starts_at, ends_at, capacity) values
     (v_e, 'W1', 'R1', now() + interval '1 hour', now() + interval '2 hours', null) returning id into w1;
@@ -138,7 +138,7 @@ begin
   perform pg_temp.g(format('submit_public_rsvp(%L, %L)', a, 'confirmed'));
   perform pg_temp.ok(pg_temp.g(format('get_public_journey(%L)', a)) #> '{journey,notices}' = '[]', 'confirming again does not repeat the window');
 
-  -- Registration: conflict, full, VIP, duplicate
+  -- Registration: conflict, full, duplicate
   r := pg_temp.g(format('register_public_workshop(%L, %s)', a, w1));
   perform pg_temp.ok(r ->> 'ok' = 'true' and (r #>> '{journey,total}')::int = 75, 'registered workshop adds 25 to the total');
   perform pg_temp.ok(r #>> '{journey,workshops,1,conflict}' = 'W1' and r #>> '{journey,workshops,1,can_register}' = 'false', 'conflict shown');
@@ -150,7 +150,9 @@ begin
   r := pg_temp.g(format('get_public_journey(%L)', d));
   perform pg_temp.ok(r #>> '{journey,workshops,2,full}' = 'true' and r #>> '{journey,workshops,2,can_register}' = 'false', 'regular guest sees it full');
   perform pg_temp.ok(pg_temp.g(format('register_public_workshop(%L, %s)', d, w3)) ->> 'code' = 'workshop_full', 'regular guest refused when full');
-  perform pg_temp.ok(pg_temp.g(format('register_public_workshop(%L, %s)', a, w3)) ->> 'ok' = 'true', 'VIP joins a full workshop, back to back is no conflict');
+  perform pg_temp.ok(pg_temp.g(format('register_public_workshop(%L, %s)', a, w3)) ->> 'code' = 'workshop_full', 'a full session is full for VIP too (migration 09)');
+  update miras_private.workshops set capacity = 2 where id = w3;
+  perform pg_temp.ok(pg_temp.g(format('register_public_workshop(%L, %s)', a, w3)) ->> 'ok' = 'true', 'back to back is no conflict');
   perform pg_temp.ok(pg_temp.g(format('register_public_workshop(%L, %s)', a, w4)) ->> 'code' = 'workshop_not_found', 'hidden workshop refused');
 
   -- Independent QR per workshop and guest

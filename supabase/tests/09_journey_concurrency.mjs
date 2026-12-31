@@ -46,6 +46,7 @@ const race = async (a, b) => {
 try {
   const [w1, w2, w3, t1, t2] = run(`
     create temp table f(n int, v text);
+    update miras_private.events set sessions_registration_open = true where season_event_id = 9;
     insert into auth.users (id, email) values ('99999999-9999-4999-8999-999999999909', 's9-admin@example.invalid');
     insert into miras_private.admin_users (user_id, full_name, email, role, all_events_access)
       values ('99999999-9999-4999-8999-999999999909', 'S9 Admin', 's9-admin@example.invalid', 'super_admin', true);
