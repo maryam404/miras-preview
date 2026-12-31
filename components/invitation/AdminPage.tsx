@@ -12,10 +12,11 @@ import type { AdminEvent, InvitationRow } from "@/lib/invitation/types";
 import { IS_PREVIEW } from "@/lib/preview";
 import { APP_VERSION } from "@/lib/version";
 import Icon from "./Icon";
+import TimeField, { fromParts, toParts } from "./TimeField";
 
-/** زر «حضور تجريبي» يدخل في بناء موقع التجربة وحده. الشرط مكتوب هنا مباشرة ليحذفه البناء الرسمي مع ملفه. */
-const TrialCheckin: typeof import("./TrialCheckin").default | null =
-  process.env.NEXT_PUBLIC_MIRAS_PREVIEW === "1" ? require("./TrialCheckin").default : null;
+/** قائمة «تجربة الرحلة» تدخل في بناء موقع التجربة وحده. الشرط مكتوب هنا مباشرة ليحذفه البناء الرسمي مع ملفه. */
+const TrialJourney: typeof import("./TrialJourney").default | null =
+  process.env.NEXT_PUBLIC_MIRAS_PREVIEW === "1" ? require("./TrialJourney").default : null;
 
 const NAME_HINT = "[اسم المدعو]";
 const LINK_HINT = "[رابط الدعوة]";
@@ -27,6 +28,7 @@ const CODES: Record<string, string> = {
   duplicate_active_phone: "الرقم مسجل لمدعو آخر.",
   cannot_cancel_checked_in_invitation: "لا يمكن حذف دعوة سُجّل حضور صاحبها.",
   invalid_checkin_window: "يجب أن يكون الانتهاء بعد التفعيل.",
+  invalid_evaluation_window: "وقت الإغلاق يجب أن يكون بعد وقت الفتح.",
   message_contains_link: "احذفي الرابط المكتوب يدويًا من النص، فرابط كل مدعو يُضاف تلقائيًا.",
   message_too_long: "النص أطول من المسموح.",
   invitation_cancelled: "هذه الدعوة محذوفة.",
@@ -116,24 +118,25 @@ interface Duplicate {
   draft: string | null;
 }
 
-const riyadhInput = (iso: string | null) =>
-  iso ? new Date(Date.parse(iso) + 3 * 3600_000).toISOString().slice(0, 16) : "";
 
 function QrWindow({ event, onSaved }: { event: AdminEvent; onSaved: () => Promise<void> }) {
-  const [opens, setOpens] = useState(riyadhInput(event.checkin_opens_at));
-  const [closes, setCloses] = useState(riyadhInput(event.checkin_closes_at));
+  const [opens, setOpens] = useState(() => toParts(event.checkin_opens_at));
+  const [closes, setCloses] = useState(() => toParts(event.checkin_closes_at));
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    if (!opens || !closes) return setNote("اختاري الوقتين.");
-    if (closes <= opens) return setNote(CODES.invalid_checkin_window);
+    const from = fromParts(opens), to = fromParts(closes);
+    if (from.error) return setNote(`وقت التفعيل: ${from.error}`);
+    if (to.error) return setNote(`وقت الانتهاء: ${to.error}`);
+    if (!from.value || !to.value) return setNote("اختاري الوقتين.");
+    if (to.value <= from.value) return setNote(CODES.invalid_checkin_window);
     setBusy(true);
     try {
       await call("admin_update_event_details", {
         p_event_id: event.id,
-        p_checkin_opens_at: `${opens}:00+03:00`,
-        p_checkin_closes_at: `${closes}:00+03:00`,
+        p_checkin_opens_at: from.value,
+        p_checkin_closes_at: to.value,
       });
       await onSaved();
       setNote("حُفظ الوقت، وتحدّث في بطاقات جميع المدعوين.");
@@ -143,22 +146,60 @@ function QrWindow({ event, onSaved }: { event: AdminEvent; onSaved: () => Promis
     setBusy(false);
   };
   return (
-    <main className="win">
+    <>
       <h1>وقت الباركود</h1>
       <p className="n">يُقبل باركود الدخول بين هذين الوقتين بتوقيت الرياض. رابط الدعوة لا يتأثر.</p>
       <form onSubmit={save}>
-        <label htmlFor="qo">يتفعّل</label>
-        <input id="qo" type="datetime-local" value={opens} onChange={(e) => setOpens(e.target.value)} />
-        <label htmlFor="qc">ينتهي</label>
-        <input id="qc" type="datetime-local" value={closes} onChange={(e) => setCloses(e.target.value)} />
+        <TimeField id="qo" label="يتفعّل" value={opens} onChange={setOpens} />
+        <TimeField id="qc" label="ينتهي" value={closes} onChange={setCloses} />
         <button type="submit" disabled={busy}>حفظ الوقت</button>
         <p className="n" aria-live="polite" style={{ marginTop: 10 }}>{note}</p>
       </form>
-    </main>
+    </>
   );
 }
 
-const TABS = ["إرسال دعوة", "المدعوون والردود", "وقت الباركود"];
+function EvaluationWindow({ event, onSaved }: { event: AdminEvent; onSaved: () => Promise<void> }) {
+  const [opens, setOpens] = useState(() => toParts(event.evaluation_opens_at));
+  const [closes, setCloses] = useState(() => toParts(event.evaluation_closes_at));
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const from = fromParts(opens), to = fromParts(closes);
+    if (from.error) return setNote(`وقت الفتح: ${from.error}`);
+    if (to.error) return setNote(`وقت الإغلاق: ${to.error}`);
+    if (!from.value) return setNote("اختاري وقت الفتح.");
+    if (to.value && to.value <= from.value) return setNote(CODES.invalid_evaluation_window);
+    setBusy(true);
+    try {
+      await call("admin_set_evaluation_window", {
+        p_event_id: event.id,
+        p_opens_at: from.value,
+        p_closes_at: to.value || null,
+      });
+      await onSaved();
+      setNote("حُفظ الوقت، وتحدّث في رحلة جميع المدعوين.");
+    } catch (err) {
+      setNote(explain(err));
+    }
+    setBusy(false);
+  };
+  return (
+    <>
+      <h1 style={{ marginTop: 34 }}>وقت التقييم العام</h1>
+      <p className="n">بتوقيت الرياض. اتركي الإغلاق فارغًا ليبقى التقييم مفتوحًا بعد اللقاء.</p>
+      <form onSubmit={save}>
+        <TimeField id="eo" label="يفتح" value={opens} onChange={setOpens} />
+        <TimeField id="ec" label="يغلق" optional value={closes} onChange={setCloses} />
+        <button type="submit" disabled={busy}>حفظ وقت التقييم</button>
+        <p className="n" aria-live="polite" style={{ marginTop: 10 }}>{note}</p>
+      </form>
+    </>
+  );
+}
+
+const TABS = ["إرسال دعوة", "المدعوون والردود", "الأوقات"];
 
 export default function AdminPage() {
   const [stage, setStage] = useState<"loading" | "login" | "ready" | "error">("loading");
@@ -677,11 +718,10 @@ export default function AdminPage() {
                     <td>
                       <button className="q" type="button" onClick={() => openGuestPage(() => reveal(r.id), setListNote)}>صفحته</button>
                       <button className="q" type="button" onClick={() => openRow(r)}>الرسالة</button>
-                      {TrialCheckin && !IS_DEMO && role === "super_admin" && r.rsvp_status === "confirmed" && (
-                        <TrialCheckin row={r} onNote={setListNote} onError={(e) => report(e, setListNote)}
-                          onChange={(id, at) => setRows((all) => all.map((x) => (x.id === id ? { ...x, checked_in_at: at } : x)))} />
-                      )}
                       {canManage && <button className="q" type="button" onClick={() => remove(r)}>{confirming === r.id ? "تأكيد الحذف" : "حذف"}</button>}
+                      {TrialJourney && !IS_DEMO && role === "super_admin" && r.rsvp_status === "confirmed" && (
+                        <TrialJourney row={r} onNote={setListNote} onError={(e) => report(e, setListNote)} onDone={() => loadRows(event.id)} />
+                      )}
                     </td>
                   </tr>
                 );
@@ -693,7 +733,12 @@ export default function AdminPage() {
         </main>
       )}
 
-      {tab === 2 && canManage && <QrWindow event={event} onSaved={async () => { await loadEvent(); }} />}
+      {tab === 2 && canManage && (
+        <main className="win">
+          <QrWindow event={event} onSaved={async () => { await loadEvent(); }} />
+          {!IS_DEMO && <EvaluationWindow event={event} onSaved={async () => { await loadEvent(); }} />}
+        </main>
+      )}
       {version}
     </div>
   );

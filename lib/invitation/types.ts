@@ -19,8 +19,68 @@ export interface GuestEvent {
   checkin_closes_at: string | null;
 }
 
+export interface WorkshopRegistration {
+  attended: boolean;
+  /** انتهت الورشة دون حضور، فخرجت من الاحتساب. */
+  missed: boolean;
+  pre: boolean;
+  post: boolean;
+  post_score: number | null;
+  post_total: number | null;
+  evaluated: boolean;
+  points: number;
+  certificate: boolean;
+  qr_payload: string | null;
+}
+
+export interface JourneyWorkshop {
+  id: number;
+  title: string;
+  room: string;
+  starts_at: string;
+  ends_at: string;
+  is_sample: boolean;
+  full: boolean;
+  reserved: boolean;
+  /** اسم الورشة المسجلة التي تتعارض معها. */
+  conflict: string | null;
+  can_register: boolean;
+  can_cancel: boolean;
+  registration: WorkshopRegistration | null;
+}
+
+/** رحلة المدعو كما يحسبها الخادم. */
+export interface Journey {
+  points: number;
+  total: number;
+  percent: number;
+  remaining: number;
+  evaluation: {
+    state: "before" | "open" | "closed";
+    opens_at: string | null;
+    closes_at: string | null;
+    done: boolean;
+    waits_for_workshop: boolean;
+    available: boolean;
+  };
+  certificate: boolean;
+  workshops: JourneyWorkshop[];
+  /** إنجازات لم تظهر نافذتها بعد. */
+  notices: string[];
+}
+
+export interface Certificate {
+  full_name: string;
+  heading: string;
+  intro: string;
+  statement: string;
+  subtitle: string;
+  date_line: string;
+  is_sample: boolean;
+}
+
 export type GuestResponse =
-  | { ok: true; invitation: GuestInvitation; event: GuestEvent }
+  | { ok: true; invitation: GuestInvitation; event: GuestEvent; journey?: Journey | null }
   | { ok: false; code: string };
 
 export interface AdminEvent {
@@ -31,6 +91,8 @@ export interface AdminEvent {
   whatsapp_template: string | null;
   checkin_opens_at: string | null;
   checkin_closes_at: string | null;
+  evaluation_opens_at: string | null;
+  evaluation_closes_at: string | null;
 }
 
 export interface InvitationRow {

@@ -82,7 +82,8 @@ export function demoCall(name: string, a: any): unknown {
   const pass = (x: DemoRow) => (x.rsvp_status === "confirmed" && Date.now() < Date.parse(s.closes) ? `qr_demo-pass-number-000${x.id}` : null);
 
   switch (name) {
-    case "get_public_invitation":
+    // الرحلة تحتاج قاعدة البيانات، فلا تظهر أزرارها في البيانات الوهمية
+    case "get_public_journey":
       if (!g) return fail("invalid_token");
       if (!g.active) return fail("invitation_cancelled");
       return {
@@ -125,6 +126,8 @@ export function demoCall(name: string, a: any): unknown {
           whatsapp_template: s.template,
           checkin_opens_at: s.opens,
           checkin_closes_at: s.closes,
+          evaluation_opens_at: null,
+          evaluation_closes_at: null,
         },
       ];
     case "admin_list_invitations": {

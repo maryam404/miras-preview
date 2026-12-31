@@ -3,13 +3,16 @@
 import "./invitation.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { guestCall } from "@/lib/invitation/api";
-import { cardFileName, drawEntryCard, drawInvitation, INVITE_IMAGE, qrDataUrl, TOP_IMAGE, VIP_SHAPE } from "@/lib/invitation/cards";
-import { dayLabel, EVENT_NAME, EVENT_SUBTITLE, fullDateLabel, timeRange, TIMELINE_START, TIMELINE_START_LABEL, weekdayLabel } from "@/lib/invitation/content";
-import type { GuestEvent, GuestInvitation, GuestResponse } from "@/lib/invitation/types";
+import { cardFileName, drawEntryCard, drawInvitation, hallPass, INVITE_IMAGE, qrDataUrl, TOP_IMAGE, VIP_SHAPE, type EntryPass } from "@/lib/invitation/cards";
+import { dayLabel, EVENT_NAME, EVENT_SUBTITLE, exactRange, fullDateLabel, timeRange, TIMELINE_START, TIMELINE_START_LABEL, weekdayLabel } from "@/lib/invitation/content";
+import { refusal, registered, type Go, type Registered } from "@/lib/invitation/journey";
+import type { GuestEvent, GuestInvitation, GuestResponse, Journey } from "@/lib/invitation/types";
 import { IS_PREVIEW } from "@/lib/preview";
 import { APP_VERSION } from "@/lib/version";
+import CardDownload from "./CardDownload";
 import GuestName from "./GuestName";
 import Icon from "./Icon";
+import { CertificateView, JourneyForm, JourneyView, NextStep, NoticeDialog, ProgramView } from "./Journey";
 
 const PROBLEMS: Record<string, [string, string]> = {
   invalid_token: ["الرابط غير صحيح", "تأكد من فتح الرابط كاملًا كما وصلك في الرسالة."],
@@ -72,55 +75,40 @@ function Timeline({ start, now }: { start: string; now: number }) {
   );
 }
 
-/** زر يجهز البطاقة كصورة ويحفظها، ويعرضها أيضًا للأجهزة التي تمنع الحفظ المباشر. */
-function CardDownload({ label, id, className, make, fileName }: { label: string; id?: string; className?: string; make: () => Promise<Blob>; fileName: string }) {
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
-  const [url, setUrl] = useState("");
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
-
-  const run = async () => {
-    setBusy(true);
-    setNote("نجهز البطاقة…");
-    try {
-      const next = URL.createObjectURL(await make());
-      setUrl(next);
-      const a = document.createElement("a");
-      a.href = next;
-      a.download = fileName;
-      a.click();
-      setNote("إن لم تُحفظ الصورة، اضغط عليها مطولًا ثم اختر حفظ.");
-    } catch {
-      setNote("تعذر تجهيز البطاقة. تحقق من الاتصال وحاول مرة أخرى.");
-    }
-    setBusy(false);
-  };
-
-  return (
-    <>
-      <button id={id} className={className} type="button" onClick={run} disabled={busy}>
-        <Icon name="download" size={21} />
-        {label}
-      </button>
-      <p aria-live="polite" style={{ fontSize: 14, marginTop: note ? 8 : 0 }}>{note}</p>
-      {url && <img src={url} alt={label} style={{ width: "100%", height: "auto", borderRadius: 16, marginTop: 10 }} />}
-    </>
-  );
-}
-
-function EntryCard({ guest, event, now, onBack, onEdit }: { guest: GuestInvitation; event: GuestEvent; now: number; onBack: () => void; onEdit?: () => void }) {
+function EntryCard({ guest, event, journey, workshop, now, go, onEdit }: {
+  guest: GuestInvitation; event: GuestEvent; journey: Journey | null; workshop?: Registered; now: number; go: (to: Go) => void; onEdit?: () => void;
+}) {
   const opens = event.checkin_opens_at ? Date.parse(event.checkin_opens_at) : 0;
   const closes = Date.parse(event.checkin_closes_at || event.end_at);
-  const status = guest.checked_in
-    ? "تم تسجيل حضورك في القاعة"
-    : now >= closes || !guest.qr_payload
-      ? "انتهت صلاحية الباركود"
-      : now >= opens
-        ? "الباركود مفعّل، أبرزه عند الاستقبال"
-        : "يتفعّل الباركود يوم اللقاء بعد";
+  const reg = workshop?.registration;
+  const pass: EntryPass = workshop
+    ? {
+      title: workshop.title,
+      subtitle: `ضمن ${EVENT_NAME}`,
+      qr: workshop.registration.qr_payload,
+      activation: "يتفعّل بعد تسجيل حضور القاعة",
+      time: exactRange(workshop.starts_at, workshop.ends_at),
+      place: workshop.room,
+    }
+    : hallPass(guest, event);
+  const status = reg
+    ? reg.attended ? "تم تسجيل حضور الورشة"
+      : reg.missed ? "انتهى وقت الورشة"
+        : guest.checked_in ? "الباركود مفعّل، أبرزه عند غرفة الورشة" : "يتفعّل بعد تسجيل حضور القاعة"
+    : guest.checked_in ? "تم تسجيل حضورك في القاعة"
+      : now >= closes || !guest.qr_payload ? "انتهت صلاحية الباركود"
+        : now >= opens ? "الباركود مفعّل، أبرزه عند الاستقبال" : "يتفعّل الباركود يوم اللقاء بعد";
+  const mine = journey ? registered(journey) : [];
 
   return (
     <div className="tkp">
+      {journey && guest.checked_in && <NextStep journey={journey} pass={workshop?.id ?? null} go={go} />}
+      {mine.length > 0 && (
+        <div className="pk" role="group" aria-label="البطاقات">
+          <button type="button" aria-pressed={!workshop} onClick={() => go({ view: "card", pass: null })}>القاعة</button>
+          {mine.map((w) => <button key={w.id} type="button" aria-pressed={w.id === workshop?.id} onClick={() => go({ view: "card", pass: w.id })}>{w.title}</button>)}
+        </div>
+      )}
       <div className="tkt">
         <div className="ta">
           <div className="tp">
@@ -133,14 +121,14 @@ function EntryCard({ guest, event, now, onBack, onEdit }: { guest: GuestInvitati
             </b>
             <GuestName name={guest.full_name} max={5.4} min={3.4} />
           </div>
-          <h2>{EVENT_NAME}</h2>
-          <p>{EVENT_SUBTITLE}</p>
+          <h2>{pass.title}</h2>
+          <p>{pass.subtitle}</p>
         </div>
         <div className="tb">
-          {guest.qr_payload && <img src={qrDataUrl(guest.qr_payload)} width={186} height={186} alt="باركود الدخول الخاص بك" />}
+          {pass.qr && <img src={qrDataUrl(pass.qr)} width={186} height={186} alt={workshop ? `باركود ${workshop.title} الخاص بك` : "باركود الدخول الخاص بك"} />}
           <div className="av" style={{ marginTop: 12 }}>
             <p>{status}</p>
-            {!guest.checked_in && now < opens && <Countdown to={opens} now={now} />}
+            {!workshop && !guest.checked_in && now < opens && <Countdown to={opens} now={now} />}
           </div>
         </div>
         <div className="tc">
@@ -148,16 +136,23 @@ function EntryCard({ guest, event, now, onBack, onEdit }: { guest: GuestInvitati
             <div className="f"><dt>الاسم</dt><dd>{guest.full_name}</dd></div>
             {guest.phone_masked && <div><dt>رقم الجوال</dt><dd dir="ltr" style={{ textAlign: "right" }}>{guest.phone_masked}</dd></div>}
             <div><dt>الموعد</dt><dd>{fullDateLabel(event.start_at)}</dd></div>
-            <div><dt>الوقت</dt><dd>{timeRange(event.start_at, event.end_at)}</dd></div>
-            {event.venue_name && <div><dt>المكان</dt><dd>{event.venue_name}</dd></div>}
+            <div><dt>الوقت</dt><dd>{pass.time}</dd></div>
+            {pass.place && <div><dt>المكان</dt><dd>{pass.place}</dd></div>}
           </dl>
         </div>
       </div>
       <div style={{ marginTop: 22 }}>
-        <CardDownload label="تحميل البطاقة" className="y" make={() => drawEntryCard(guest, event)} fileName={cardFileName("بطاقة دخول لقاء الخبرات", guest.full_name)} />
+        <CardDownload key={workshop?.id ?? "hall"} label="تحميل البطاقة" className="y" make={() => drawEntryCard(guest, event, pass)}
+          fileName={cardFileName(workshop ? `بطاقة ${workshop.title}` : "بطاقة دخول لقاء الخبرات", guest.full_name)} />
       </div>
+      {journey && (
+        <div className="two2">
+          <button type="button" onClick={() => go({ view: "program" })}>البرنامج الزمني</button>
+          <button type="button" onClick={() => go({ view: "journey" })}>رحلتي مع مراس</button>
+        </div>
+      )}
       <div className="tw">
-        <button className="o" type="button" onClick={onBack}>العودة إلى صفحة الدعوة</button>
+        <button className="o" type="button" onClick={() => go({ view: "invite" })}>العودة إلى صفحة الدعوة</button>
         {onEdit && <button className="o" type="button" onClick={onEdit}>تعديل الرد</button>}
       </div>
     </div>
@@ -170,7 +165,7 @@ function calendarLink(event: GuestEvent) {
 }
 const place = (event: GuestEvent) => [event.venue_name, event.venue_address].filter(Boolean).join("، ");
 
-/** في موقع التجربة فقط: تحديث الصفحة المفتوحة بعد «حضور تجريبي». */
+/** الصفحة المفتوحة تتحدث وحدها بعد مسح البطاقة: وقت اللقاء، وفي موقع التجربة دائمًا. */
 const LIVE_REFRESH_MS = 5000;
 
 type Reply = "ask" | "apology" | "done";
@@ -181,35 +176,63 @@ export default function GuestPage() {
   const [problem, setProblem] = useState("");
   const [guest, setGuest] = useState<GuestInvitation | null>(null);
   const [event, setEvent] = useState<GuestEvent | null>(null);
-  const [view, setView] = useState<"invite" | "card">("invite");
+  const [journey, setJourney] = useState<Journey | null>(null);
+  const [page, setPage] = useState<Go>({ view: "invite" });
+  const [notice, setNotice] = useState("");
   const [reply, setReply] = useState<Reply>("done");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const askRef = useRef<HTMLDivElement>(null);
 
+  /** يتجاهل الرد الأقدم إن بدأ بعده إجراء أحدث. */
+  const turn = useRef(0);
+  /** نوافذ ظهرت ولم يصل تأكيد ظهورها إلى الخادم بعد. */
+  const shown = useRef(new Set<string>());
+  /** حضور القاعة كما كان في آخر رد: null قبل أول رد. */
+  const wasPresent = useRef<boolean | null>(null);
+
+  const apply = useCallback((r: Extract<GuestResponse, { ok: true }>) => {
+    const g = r.invitation;
+    setProblem("");
+    setGuest(g);
+    setEvent(r.event);
+    setJourney(r.journey ?? null);
+    // بعد مسح بطاقة القاعة، وعند فتح الرابط بعده، تكون الرحلة أول ما يظهر
+    if (g.checked_in && !wasPresent.current && r.journey) setPage({ view: "journey" });
+    if (g.rsvp_status !== "confirmed") {
+      shown.current.clear();
+      setPage({ view: "invite" });
+    }
+    wasPresent.current = g.checked_in;
+  }, []);
+
   const load = useCallback(async (quiet = false) => {
     if (!token.current) return setProblem("invalid_token");
+    const mine = ++turn.current;
     try {
-      const r = await guestCall<GuestResponse>("get_public_invitation", { p_invite_token: token.current });
+      const r = await guestCall<GuestResponse>("get_public_journey", { p_invite_token: token.current });
+      if (mine !== turn.current) return;
       if (!r.ok) {
         setGuest(null);
         return setProblem(PROBLEMS[r.code] ? r.code : "event_unavailable");
       }
-      setProblem("");
-      setGuest(r.invitation);
-      setEvent(r.event);
+      apply(r);
     } catch {
-      if (!quiet) setProblem("network");
+      if (!quiet && mine === turn.current) setProblem("network");
     }
-  }, []);
+  }, [apply]);
 
   useEffect(() => {
     const open = () => {
       token.current = readToken();
       setGuest(null);
       setProblem("");
-      setView("invite");
+      setJourney(null);
+      setNotice("");
+      setPage({ view: "invite" });
+      shown.current.clear();
+      wasPresent.current = null;
       setReply("done");
       load();
     };
@@ -226,24 +249,62 @@ export default function GuestPage() {
   }, [load]);
 
   const confirmed = guest?.rsvp_status === "confirmed";
+  const live = IS_PREVIEW || Boolean(event && now >= Date.parse(event.checkin_opens_at || event.start_at) && now < Date.parse(event.end_at));
   useEffect(() => {
-    if (!IS_PREVIEW || !confirmed || busy) return;
+    if (!live || !confirmed || busy) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") load(true);
     }, LIVE_REFRESH_MS);
     return () => window.clearInterval(id);
-  }, [confirmed, busy, load]);
+  }, [live, confirmed, busy, load]);
 
-  const show = (next: "invite" | "card") => {
-    setView(next);
+  const go = useCallback((to: Go) => {
+    setPage(to);
     setReply("done");
     setMessage("");
     window.scrollTo(0, 0);
+  }, []);
+
+  // نافذة واحدة في كل مرة، ولا تقطع اختبارًا أو تقييمًا مفتوحًا
+  const waiting = journey?.notices.find((k) => !shown.current.has(k)) || "";
+  useEffect(() => {
+    if (!waiting || notice || busy || page.view === "form") return;
+    const key = waiting;
+    shown.current.add(key);
+    setNotice(key);
+    if (key.startsWith("at:")) go({ view: "journey" });
+    turn.current++;
+    guestCall("ack_public_notice", { p_invite_token: token.current, p_key: key }).then(() => {
+      turn.current++;
+      setJourney((j) => j && { ...j, notices: j.notices.filter((k) => k !== key) });
+      shown.current.delete(key);
+    }, () => undefined);
+  }, [waiting, notice, busy, page.view, go]);
+
+  /** إجراء في الرحلة: الخادم يقرر، ويعيد الرحلة كاملة بعده. */
+  const act = async (name: string, args: object, after?: (r: Extract<GuestResponse, { ok: true }>) => Go) => {
+    setBusy(true);
+    setMessage("");
+    turn.current++;
+    try {
+      const r = await guestCall<GuestResponse>(name, { p_invite_token: token.current, ...args });
+      if (r.ok) {
+        apply(r);
+        if (after) go(after(r));
+      } else {
+        await load(true);
+        setMessage(refusal(r.code));
+      }
+    } catch {
+      setMessage("لم يصل طلبك. تحقق من الاتصال وحاول مرة أخرى.");
+    }
+    setBusy(false);
   };
 
   const send = async (status: "confirmed" | "declined") => {
     setBusy(true);
     setMessage("");
+    turn.current++;
     try {
       const r = await guestCall<{ ok: boolean; code?: string; qr_payload?: string | null }>("submit_public_rsvp", {
         p_invite_token: token.current,
@@ -254,8 +315,9 @@ export default function GuestPage() {
       if (r.ok) {
         setGuest((g) => g && { ...g, rsvp_status: status, qr_payload: r.qr_payload ?? null });
         setNote("");
-        if (status === "confirmed") show("card");
+        if (status === "confirmed") go({ view: "card", pass: null });
         else setReply("done");
+        await load(true);
       } else {
         setMessage(r.code === "event_ended" ? "انتهى اللقاء، ولم يعد بالإمكان تعديل الرد." : "لم يُحفظ ردك. نحدّث الدعوة الآن.");
         await load(true);
@@ -300,18 +362,41 @@ export default function GuestPage() {
   const pending = guest.rsvp_status === "pending";
   const mode: Reply = !canEdit ? "done" : pending && reply === "done" ? "ask" : reply;
   const edit = () => {
-    setView("invite");
+    setPage({ view: "invite" });
     setMessage("");
     setReply("ask");
     window.setTimeout(() => askRef.current?.scrollIntoView({ block: "center" }), 0);
   };
 
+  const back = () => { go({ view: "journey" }); load(true); };
+  const inJourney = journey && (page.view === "journey" || page.view === "program" || page.view === "form" || page.view === "certificate");
+
   return (
     <main className={root}>
       <section id="guest">
-        {view === "card" && guest.rsvp_status === "confirmed" ? (
+        {inJourney ? (
+          <div className="pn" id="px">
+            {page.view === "journey" && <JourneyView guest={guest} event={event} journey={journey} now={now} go={go} />}
+            {page.view === "program" && (
+              <ProgramView event={event} journey={journey} now={now} busy={busy} message={message} go={go}
+                onRegister={(id) => act("register_public_workshop", { p_workshop_id: id })}
+                onCancel={(id) => act("cancel_public_workshop", { p_workshop_id: id })} />
+            )}
+            {page.view === "form" && (
+              <JourneyForm key={JSON.stringify(page)} target={page} journey={journey} token={token.current} busy={busy} message={message} onClosed={back} go={go}
+                onSubmit={(name, args) => act(name, args, (r) => {
+                  const ready = page.kind === "ge" ? r.journey?.certificate : r.journey?.workshops.find((w) => w.id === page.workshop)?.registration?.certificate;
+                  if ((page.kind === "ge" || page.kind === "ev") && ready) return { view: "certificate", workshop: page.kind === "ge" ? null : page.workshop };
+                  return { view: "journey" };
+                })} />
+            )}
+            {page.view === "certificate" && <CertificateView key={page.workshop ?? "event"} workshop={page.workshop} token={token.current} onClosed={back} go={go} />}
+            {footer}
+          </div>
+        ) : page.view === "card" && guest.rsvp_status === "confirmed" ? (
           <>
-            <EntryCard guest={guest} event={event} now={now} onBack={() => show("invite")} onEdit={canEdit ? edit : undefined} />
+            <EntryCard guest={guest} event={event} journey={journey} now={now} go={go} onEdit={canEdit ? edit : undefined}
+              workshop={journey ? registered(journey).find((w) => w.id === page.pass) : undefined} />
             {footer}
           </>
         ) : (
@@ -382,7 +467,10 @@ export default function GuestPage() {
               {mode === "done" && guest.rsvp_status === "confirmed" && (
                 <div className="okb">
                   <p><Icon name="check" />{guest.checked_in ? "تم تسجيل حضورك في القاعة" : "تم تأكيد حضورك"}</p>
-                  <div className="tw"><button className="y" type="button" onClick={() => show("card")}>فتح بطاقة الدخول</button></div>
+                  <div className="tw">
+                    {journey && guest.checked_in && <button className="y" type="button" onClick={() => go({ view: "journey" })}>رحلتي مع مراس</button>}
+                    <button className={journey && guest.checked_in ? "o" : "y"} type="button" onClick={() => go({ view: "card", pass: null })}>فتح بطاقة الدخول</button>
+                  </div>
                 </div>
               )}
 
@@ -403,6 +491,7 @@ export default function GuestPage() {
           </div>
         )}
       </section>
+      {notice && journey && <NoticeDialog key={notice} notice={notice} journey={journey} onClose={() => setNotice("")} />}
     </main>
   );
 }

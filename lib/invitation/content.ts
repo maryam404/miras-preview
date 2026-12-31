@@ -46,9 +46,12 @@ export function toTemplate(text: string, name: string, link: string): string {
 export const guestLink = (token: string) =>
   `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/invite/#${token}`;
 
+/** أرقام لوحة المفاتيح العربية والفارسية تصبح إنجليزية. */
+export const englishDigits = (value: string) =>
+  value.replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) & 15));
+
 export const cleanPhone = (value: string) =>
-  value
-    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+  englishDigits(value)
     .replace(/[^\d+]/g, "")
     .replace(/(?!^)\+/g, "");
 
@@ -105,5 +108,12 @@ export const longTime = (iso: string) => {
   return `${c.text} ${c.am ? "صباحًا" : "مساءً"}`;
 };
 export const timeRange = (start: string, end: string) => `${shortTime(start)} – ${shortTime(end)}`;
+/** الوقت بالدقائق دائمًا كما في صفحات الرحلة: «11:00 ص» أو «3:00 مساءً». */
+export const exactTime = (iso: string, long = false) => {
+  const [h, m] = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" }).format(new Date(iso)).split(":");
+  const hour = Number(h);
+  return `${hour % 12 || 12}:${m} ${long ? (hour < 12 ? "صباحًا" : "مساءً") : hour < 12 ? "ص" : "م"}`;
+};
+export const exactRange = (start: string, end: string) => `${exactTime(start)} – ${exactTime(end)}`;
 export const stampLabel = (iso: string) =>
   part(iso, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });

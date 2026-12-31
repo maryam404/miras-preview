@@ -2,7 +2,7 @@
 
 import qrcode from "qrcode-generator";
 import { EVENT_NAME, EVENT_SUBTITLE, fullDateLabel, longTime, timeRange } from "./content";
-import type { GuestEvent, GuestInvitation } from "./types";
+import type { Certificate, GuestEvent, GuestInvitation } from "./types";
 
 /** رسم بطاقتي الدعوة والدخول كصورتين للتحميل، بنفس مقاسات النموذج المعتمد. */
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -105,7 +105,27 @@ export async function drawInvitation(guest: GuestInvitation): Promise<Blob> {
   return toJpeg(c);
 }
 
-export async function drawEntryCard(guest: GuestInvitation, event: GuestEvent): Promise<Blob> {
+/** بيانات البطاقة: القاعة أو ورشة. */
+export interface EntryPass {
+  title: string;
+  subtitle: string;
+  qr: string | null;
+  /** متى يعمل الباركود، للصورة المحمّلة. */
+  activation: string;
+  time: string;
+  place: string | null;
+}
+
+export const hallPass = (guest: GuestInvitation, event: GuestEvent): EntryPass => ({
+  title: EVENT_NAME,
+  subtitle: EVENT_SUBTITLE,
+  qr: guest.qr_payload,
+  activation: event.checkin_opens_at ? `يتفعّل ${fullDateLabel(event.checkin_opens_at)}، الساعة ${longTime(event.checkin_opens_at)}` : "",
+  time: timeRange(event.start_at, event.end_at),
+  place: event.venue_name,
+});
+
+export async function drawEntryCard(guest: GuestInvitation, event: GuestEvent, pass: EntryPass): Promise<Blob> {
   const [top] = await Promise.all([loadImage(TOP_IMAGE), loadFonts(guest.full_name)]);
   const [c, x] = canvas(1080, 1980);
   const left = 60, width = 960, cut1 = 640, cut2 = 1390, bottom = 1920;
@@ -158,10 +178,10 @@ export async function drawEntryCard(guest: GuestInvitation, event: GuestEvent): 
   x.textAlign = "center";
   x.fillStyle = "#85586f";
   font(x, 66);
-  x.fillText(EVENT_NAME, 540, 520);
+  x.fillText(pass.title, 540, 520);
   x.fillStyle = "#6b5c64";
   font(x, 35, false);
-  x.fillText(EVENT_SUBTITLE, 540, 580);
+  x.fillText(pass.subtitle, 540, 580);
 
   x.strokeStyle = "#d9c6b8";
   x.lineWidth = 5;
@@ -174,9 +194,9 @@ export async function drawEntryCard(guest: GuestInvitation, event: GuestEvent): 
   }
   x.setLineDash([]);
 
-  if (guest.qr_payload) {
+  if (pass.qr) {
     // مربعات بعدد صحيح من البكسلات حتى يبقى الباركود حادًا وسهل القراءة
-    const q = qrMatrix(guest.qr_payload);
+    const q = qrMatrix(pass.qr);
     const n = q.getModuleCount();
     const cell = Math.floor(500 / n);
     const size = cell * n;
@@ -186,14 +206,14 @@ export async function drawEntryCard(guest: GuestInvitation, event: GuestEvent): 
     for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(x0 + k * cell, y0 + r * cell, cell, cell);
   }
 
-  if (event.checkin_opens_at) {
+  if (pass.activation) {
     x.fillStyle = "#f6f1ee";
     x.beginPath();
     x.roundRect(130, 1240, 820, 100, 32);
     x.fill();
     x.fillStyle = "#85586f";
     font(x, 35);
-    x.fillText(`يتفعّل ${fullDateLabel(event.checkin_opens_at)}، الساعة ${longTime(event.checkin_opens_at)}`, 540, 1302);
+    x.fillText(pass.activation, 540, 1302);
   }
 
   const field = (label: string, value: string, X: number, y: number, max: number, ltr = false) => {
@@ -212,8 +232,37 @@ export async function drawEntryCard(guest: GuestInvitation, event: GuestEvent): 
   field("الاسم", guest.full_name, 950, 1460, 820);
   if (guest.phone_masked) field("رقم الجوال", guest.phone_masked, 950, 1600, 390, true);
   field("الموعد", fullDateLabel(event.start_at), 510, 1600, 390);
-  field("الوقت", timeRange(event.start_at, event.end_at), 950, 1740, 390);
-  if (event.venue_name) field("المكان", event.venue_name, 510, 1740, 390);
+  field("الوقت", pass.time, 950, 1740, 390);
+  if (pass.place) field("المكان", pass.place, 510, 1740, 390);
+  return toJpeg(c);
+}
+
+/** الشهادة بشكل النموذج. النصوص من الخادم، ولا تُرسم إلا بعد أن يصدرها. */
+export async function drawCertificate(cert: Certificate): Promise<Blob> {
+  const [top] = await Promise.all([loadImage(TOP_IMAGE), loadFonts(cert.full_name)]);
+  const [c, x] = canvas(1600, 1130);
+  x.fillStyle = "#fff";
+  x.fillRect(0, 0, 1600, 1130);
+  x.drawImage(top, 0, 0, 800, 38, 0, 0, 1600, 76);
+  x.fillStyle = "#85586f";
+  x.fillRect(0, 1090, 1600, 40);
+  x.strokeStyle = "#d0b9a8";
+  x.lineWidth = 4;
+  x.strokeRect(50, 160, 1500, 890);
+  x.textAlign = "center";
+  const line = (text: string, y: number, size: number, color: string, bold: boolean, min = size) => {
+    x.fillStyle = color;
+    font(x, size, bold);
+    while (size > min && x.measureText(text).width > 1300) font(x, --size, bold);
+    x.fillText(text, 800, y);
+  };
+  line(cert.heading, 310, 84, "#85586f", true);
+  line(cert.intro, 430, 40, "#3d3238", false);
+  line(cert.full_name, 545, 76, "#3a1c30", true, 30);
+  line(cert.statement, 655, 40, "#3d3238", false, 24);
+  line(cert.subtitle, 725, 40, "#3d3238", false, 24);
+  line(cert.date_line, 820, 40, "#3d3238", false, 24);
+  if (cert.is_sample) line("مثال: نموذج تجريبي غير معتمد", 960, 32, "#a3202c", true);
   return toJpeg(c);
 }
 
