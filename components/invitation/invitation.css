@@ -1325,3 +1325,43 @@
 .mz .tj button { margin: 0; }
 .mz .tj .q { background: #fff; }
 .mz .tj small { flex-basis: 100%; }
+/* 1.02.1: البرنامج المختصر وشريط تقدم الجلسة، من النموذج المعتمد */
+.mz .ah { text-align: right; padding: 2px 4px 0; }
+.mz #px .ah h2 { font-size: 25px; line-height: 1.4; margin: 0; }
+.mz .ah p { font-size: 16px; color: var(--mu); line-height: 1.5; }
+.mz .ag { list-style: none; margin: 14px 0 4px; padding: 0; }
+.mz .ag li { position: relative; display: grid; grid-template-columns: 32px minmax(0,1fr); gap: 0 9px; align-items: center; padding-bottom: 8px; text-align: start; }
+.mz .ag li::before { content: ""; position: absolute; right: 15px; width: 2px; top: 0; bottom: 0; background: #e6cdd6; }
+.mz .ag li:first-child::before { top: calc(50% - 4px); }
+.mz .ag li:last-child::before { bottom: calc(50% + 4px); }
+.mz .ac2 { display: flex; align-items: center; gap: 8px; border: 1.5px solid #e3d5ca; border-radius: 14px; padding: 6px 12px 8px; }
+.mz .ac2>div { flex: 1; }
+.mz .ai { position: relative; width: 32px; height: 32px; padding: 7px; border-radius: 50%; background: #f8eaed; box-shadow: 0 0 0 3px #fff; fill: none; stroke: var(--p); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.mz #px .ag h3 { margin: 0; font-size: 16px; line-height: 1.5; color: var(--p); }
+.mz .at { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; font-size: 14.5px; line-height: 1.5; color: var(--d); }
+.mz .at time { font-weight: 700; white-space: nowrap; }
+.mz .ar { display: inline-flex; align-items: center; gap: 3px; font-size: 14px; color: var(--mu); }
+.mz .ar.bl { flex-basis: 100%; }
+.mz .ar svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--k); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mz #guest .soon { flex: none; width: auto; min-height: 34px; padding: 2px 11px 4px; border-radius: 10px; background: #ebe3de; color: var(--mu); font-size: 13px; cursor: default; opacity: 1; }
+.mz #px .ag+.y { margin-top: 12px; }
+.mz .pb { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.mz .st .pb,.mz .jc .pb { flex: none; }
+.mz .pb span { flex: 1; height: 7px; border-radius: 7px; background: #eadfe4; overflow: hidden; }
+.mz .jc .pb span { background: #c4e4d1; }
+.mz .pb u { display: block; height: 100%; border-radius: 7px; background: var(--k); }
+.mz .jc .pb u,.mz .st .done .pb u { background: #17703c; }
+.mz #guest .pb b { font-size: 13px; line-height: 1.4; color: var(--m); min-width: 34px; text-align: left; }
+.mz #guest .jc .pb b { color: #174a34; }
+/* حفظ الشهادة، وقائمة التجربة، وتبويب الجلسات */
+.mz .sv { background: #f6f1ee; border-radius: 18px; padding: 14px 16px; text-align: start; font-size: 15px; display: grid; gap: 10px; }
+.mz .tj label { flex-basis: 100%; margin: 6px 0 0; }
+.mz .tj select { flex-basis: 100%; }
+.mz .ss { border: 1.5px solid var(--l); border-radius: 16px; padding: 12px 14px; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-end; }
+.mz .ss>div:first-child { flex: 1 1 260px; align-self: center; }
+.mz .ss b { color: var(--d); }
+.mz .ss small { display: block; color: var(--mu); }
+.mz .ss label { margin: 0 0 4px; font-size: 14px; }
+.mz .ss input { width: 110px; }
+.mz .ss .n { flex-basis: 100%; }
+.mz .ss .n:empty { display: none; }

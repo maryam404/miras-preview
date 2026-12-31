@@ -12,6 +12,7 @@ import type { AdminEvent, InvitationRow } from "@/lib/invitation/types";
 import { IS_PREVIEW } from "@/lib/preview";
 import { APP_VERSION } from "@/lib/version";
 import Icon from "./Icon";
+import SessionsTab from "./SessionsTab";
 import TimeField, { fromParts, toParts } from "./TimeField";
 
 /** قائمة «تجربة الرحلة» تدخل في بناء موقع التجربة وحده. الشرط مكتوب هنا مباشرة ليحذفه البناء الرسمي مع ملفه. */
@@ -199,7 +200,7 @@ function EvaluationWindow({ event, onSaved }: { event: AdminEvent; onSaved: () =
   );
 }
 
-const TABS = ["إرسال دعوة", "المدعوون والردود", "الأوقات"];
+const TABS = ["إرسال دعوة", "المدعوون والردود", "الأوقات", "الجلسات"];
 
 export default function AdminPage() {
   const [stage, setStage] = useState<"loading" | "login" | "ready" | "error">("loading");
@@ -572,7 +573,7 @@ export default function AdminPage() {
   return (
     <div className={root}>
       <nav aria-label="أقسام اللوحة">
-        {TABS.map((t, i) => (i === 2 && !canManage ? null :
+        {TABS.map((t, i) => ((i > 1 && !canManage) || (i === 3 && IS_DEMO) ? null :
           <button key={t} type="button" aria-pressed={tab === i} onClick={() => { setTab(i); setConfirming(0); setListNote(""); window.scrollTo(0, 0); }}>{t}</button>
         ))}
         {!IS_DEMO && <button className="out" type="button" onClick={async () => { await signOut(); setRows([]); setTarget(null); setDuplicate(null); setRole(""); setName(""); setPhone(""); setEmail(""); setNotice(""); setStage("login"); }}>خروج</button>}
@@ -739,6 +740,7 @@ export default function AdminPage() {
           {!IS_DEMO && <EvaluationWindow event={event} onSaved={async () => { await loadEvent(); }} />}
         </main>
       )}
+      {tab === 3 && canManage && <SessionsTab eventId={event.id} report={report} />}
       {version}
     </div>
   );

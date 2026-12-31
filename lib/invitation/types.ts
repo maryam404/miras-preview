@@ -21,7 +21,7 @@ export interface GuestEvent {
 
 export interface WorkshopRegistration {
   attended: boolean;
-  /** انتهت الورشة دون حضور، فخرجت من الاحتساب. */
+  /** انتهت الجلسة دون حضور، فخرجت من الاحتساب. */
   missed: boolean;
   pre: boolean;
   post: boolean;
@@ -29,23 +29,24 @@ export interface WorkshopRegistration {
   post_total: number | null;
   evaluated: boolean;
   points: number;
+  /** تقدّم الجلسة من 100. */
+  percent: number;
   certificate: boolean;
   qr_payload: string | null;
 }
 
+/** نوع الجلسة: ورشة عمل أو ورقة علمية. النظام واحد للنوعين. */
+export type SessionKind = "workshop" | "paper";
+
 export interface JourneyWorkshop {
   id: number;
   title: string;
+  kind: SessionKind;
+  presenter: string | null;
   room: string;
   starts_at: string;
   ends_at: string;
   is_sample: boolean;
-  full: boolean;
-  reserved: boolean;
-  /** اسم الورشة المسجلة التي تتعارض معها. */
-  conflict: string | null;
-  can_register: boolean;
-  can_cancel: boolean;
   registration: WorkshopRegistration | null;
 }
 
@@ -71,6 +72,8 @@ export interface Journey {
 
 export interface Certificate {
   full_name: string;
+  /** اسم الجلسة، أو null لشهادة اللقاء. */
+  session: string | null;
   heading: string;
   intro: string;
   statement: string;
@@ -112,4 +115,18 @@ export interface InvitationRow {
   created_at: string;
   /** اسم من أنشأ الدعوة كما يظهر في اللوحة. */
   created_by_name: string | null;
+}
+
+/** جلسة كما تراها المديرة في تبويب «الجلسات». */
+export interface AdminSession {
+  id: number;
+  title: string;
+  kind: SessionKind;
+  presenter: string | null;
+  room: string;
+  starts_at: string;
+  ends_at: string;
+  /** null: لم يُحدد العدد، فلا حد له. */
+  capacity: number | null;
+  registered: number;
 }

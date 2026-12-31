@@ -2,6 +2,7 @@
 
 import qrcode from "qrcode-generator";
 import { EVENT_NAME, EVENT_SUBTITLE, fullDateLabel, longTime, timeRange } from "./content";
+import { jpegToPdf } from "./pdf";
 import type { Certificate, GuestEvent, GuestInvitation } from "./types";
 
 /** رسم بطاقتي الدعوة والدخول كصورتين للتحميل، بنفس مقاسات النموذج المعتمد. */
@@ -105,7 +106,7 @@ export async function drawInvitation(guest: GuestInvitation): Promise<Blob> {
   return toJpeg(c);
 }
 
-/** بيانات البطاقة: القاعة أو ورشة. */
+/** بيانات البطاقة: القاعة أو جلسة. */
 export interface EntryPass {
   title: string;
   subtitle: string;
@@ -177,11 +178,13 @@ export async function drawEntryCard(guest: GuestInvitation, event: GuestEvent, p
 
   x.textAlign = "center";
   x.fillStyle = "#85586f";
-  font(x, 66);
-  x.fillText(pass.title, 540, 520);
+  let titleSize = 66;
+  font(x, titleSize);
+  while (titleSize > 30 && x.measureText(pass.title).width > 860) font(x, --titleSize);
+  x.fillText(pass.title, 540, 520, 860);
   x.fillStyle = "#6b5c64";
   font(x, 35, false);
-  x.fillText(pass.subtitle, 540, 580);
+  x.fillText(pass.subtitle, 540, 580, 860);
 
   x.strokeStyle = "#d9c6b8";
   x.lineWidth = 5;
@@ -237,10 +240,15 @@ export async function drawEntryCard(guest: GuestInvitation, event: GuestEvent, p
   return toJpeg(c);
 }
 
+/** صفحة A4 بالعرض بدقة 300 نقطة في البوصة. الرسم بمقاس النموذج 1600×1130 ثم يُكبّر. */
+const PAGE_W = 3508;
+const PAGE_H = 2480;
+
 /** الشهادة بشكل النموذج. النصوص من الخادم، ولا تُرسم إلا بعد أن يصدرها. */
-export async function drawCertificate(cert: Certificate): Promise<Blob> {
+async function drawCertificate(cert: Certificate): Promise<Blob> {
   const [top] = await Promise.all([loadImage(TOP_IMAGE), loadFonts(cert.full_name)]);
-  const [c, x] = canvas(1600, 1130);
+  const [c, x] = canvas(PAGE_W, PAGE_H);
+  x.scale(PAGE_W / 1600, PAGE_H / 1130);
   x.fillStyle = "#fff";
   x.fillRect(0, 0, 1600, 1130);
   x.drawImage(top, 0, 0, 800, 38, 0, 0, 1600, 76);
@@ -250,21 +258,29 @@ export async function drawCertificate(cert: Certificate): Promise<Blob> {
   x.lineWidth = 4;
   x.strokeRect(50, 160, 1500, 890);
   x.textAlign = "center";
-  const line = (text: string, y: number, size: number, color: string, bold: boolean, min = size) => {
+  // يصغر النص حتى يبقى داخل الإطار مهما طال
+  const line = (text: string, y: number, size: number, color: string, bold: boolean, min = size, max = 1300) => {
     x.fillStyle = color;
     font(x, size, bold);
-    while (size > min && x.measureText(text).width > 1300) font(x, --size, bold);
-    x.fillText(text, 800, y);
+    while (size > min && x.measureText(text).width > max) font(x, --size, bold);
+    x.fillText(text, 800, y, max);
   };
-  line(cert.heading, 310, 84, "#85586f", true);
+  line(cert.heading, 310, 84, "#85586f", true, 50);
   line(cert.intro, 430, 40, "#3d3238", false);
   line(cert.full_name, 545, 76, "#3a1c30", true, 30);
-  line(cert.statement, 655, 40, "#3d3238", false, 24);
-  line(cert.subtitle, 725, 40, "#3d3238", false, 24);
+  line(cert.statement, 655, 40, "#3d3238", false, 24, 1400);
+  line(cert.subtitle, 725, 40, "#3d3238", false, 24, 1400);
   line(cert.date_line, 820, 40, "#3d3238", false, 24);
-  if (cert.is_sample) line("مثال: نموذج تجريبي غير معتمد", 960, 32, "#a3202c", true);
+  if (cert.is_sample) line("نموذج تجريبي غير معتمد", 960, 32, "#a3202c", true);
   return toJpeg(c);
 }
 
-export const cardFileName = (prefix: string, name: string) =>
-  `${prefix} - ${name.replace(/[\\/:*?"<>|.]/g, " ").replace(/\s+/g, " ").trim()}.jpg`;
+/** الشهادة للعرض وملف PDF معًا. كل شيء داخل الجهاز، ولا يُرسل الاسم إلى أي خدمة. */
+export async function certificateFile(cert: Certificate): Promise<{ image: Blob; pdf: File }> {
+  const image = await drawCertificate(cert);
+  const pdf = jpegToPdf(new Uint8Array(await image.arrayBuffer()), PAGE_W, PAGE_H, `شهادة - ${cert.full_name}`);
+  return { image, pdf: new File([pdf], cardFileName(`شهادة ${cert.session || EVENT_NAME}`, cert.full_name, "pdf"), { type: "application/pdf" }) };
+}
+
+const fileSafe = (v: string) => v.replace(/[\\/:*?"<>|.]/g, " ").replace(/\s+/g, " ").trim();
+export const cardFileName = (prefix: string, name: string, type = "jpg") => `${fileSafe(prefix)} - ${fileSafe(name)}.${type}`;

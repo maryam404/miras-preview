@@ -146,7 +146,7 @@ export function getSeasonStats(nowMs: number = Date.now()): SeasonStats {
 /** Current wall-clock time in Riyadh, formatted for display. */
 export function formatRiyadhNow(nowMs: number = Date.now()): string {
   try {
-    return new Intl.DateTimeFormat("ar-SA", {
+    return new Intl.DateTimeFormat("ar-SA-u-nu-latn", {
       timeZone: "Asia/Riyadh",
       weekday: "long",
       day: "numeric",
@@ -156,7 +156,7 @@ export function formatRiyadhNow(nowMs: number = Date.now()): string {
       minute: "2-digit",
     }).format(new Date(nowMs));
   } catch {
-    return new Date(nowMs).toLocaleString("ar-SA");
+    return new Date(nowMs).toLocaleString("ar-SA-u-nu-latn");
   }
 }
 

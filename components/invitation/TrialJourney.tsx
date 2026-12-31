@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { adminCall, type ApiResult } from "@/lib/invitation/api";
-import type { InvitationRow } from "@/lib/invitation/types";
+import { shortLabel } from "@/lib/invitation/journey";
+import type { InvitationRow, SessionKind } from "@/lib/invitation/types";
 
 /**
  * «تجربة الرحلة»: تنقل مدعوًا واحدًا بين مراحل الرحلة في موقع التجربة فقط.
@@ -13,17 +14,29 @@ const CODES: Record<string, string> = {
   not_confirmed: "التجربة لمن حالته «تأكيد» فقط.",
   already_checked_in: "حضور القاعة مسجل من قبل.",
   not_checked_in: "سجّلي حضور القاعة أولًا.",
-  not_registered: "لم يعد المدعو مسجلًا في هذه الورشة.",
-  already_attended: "حضور الورشة مسجل من قبل.",
-  workshop_ended: "انتهى وقت الورشة. أعيدي الرحلة من البداية لتجربتها.",
+  not_registered: "لم يعد المدعو مسجلًا في هذه الجلسة.",
+  already_attended: "حضور الجلسة مسجل من قبل، فلا انسحاب بعده.",
+  workshop_ended: "انتهى وقت الجلسة. أعيدي الرحلة من البداية لتجربتها.",
+  duplicate: "المدعو مسجل في هذه الجلسة من قبل.",
+  time_conflict: "الجلسة متعارضة مع جلسة سجل فيها المدعو.",
+  workshop_full: "اكتمل العدد في هذه الجلسة.",
   real_attendance: "لهذا المدعو حضور حقيقي، فلا تُعاد رحلته.",
   qr_unavailable: "لا يوجد باركود صالح لهذه الدعوة.",
 };
 
+interface Session {
+  id: number;
+  title: string;
+  kind: SessionKind;
+  starts_at: string;
+}
+
 type State = ApiResult & {
   checked_in: boolean;
   evaluation_open: boolean;
-  workshops: { id: number; title: string; attended: boolean; missed: boolean }[];
+  workshops: (Session & { attended: boolean; missed: boolean })[];
+  /** جلسات لم يسجل فيها، مع اسم الجلسة التي تتعارض معها. */
+  available: (Session & { conflict: string | null })[];
 };
 
 interface Props {
@@ -71,12 +84,26 @@ export default function TrialJourney({ row, onDone, onNote, onError }: Props) {
           <button type="button" disabled={busy || state.checked_in} onClick={() => act("preview_only_trial_checkin", "سُجّل حضور القاعة")}>حضر القاعة</button>
           {state.workshops.filter((w) => !w.missed).map((w) => (
             <button key={w.id} type="button" disabled={busy || w.attended || !state.checked_in}
-              onClick={() => act("preview_only_trial_workshop", `سُجّل حضور ${w.title}`, { p_workshop_id: w.id })}>حضر {w.title}</button>
+              onClick={() => act("preview_only_trial_workshop", `سُجّل حضور ${w.title}`, { p_workshop_id: w.id })}>حضر {shortLabel(w)}</button>
           ))}
           <button type="button" disabled={busy || state.evaluation_open || !state.checked_in} onClick={() => act("preview_only_trial_open_evaluation", "فُتح التقييم العام")}>افتح التقييم العام</button>
           <button className="q" type="button" disabled={busy}
             onClick={() => (sure ? act("preview_only_trial_reset", "عادت الرحلة إلى ما قبل التأكيد") : setSure(true))}>{sure ? "تأكيد الإعادة" : "أعد الرحلة من البداية"}</button>
-          {!state.workshops.length && <small>«حضر الورشة» يظهر بعد أن يسجل المدعو في ورشة من صفحته.</small>}
+          <label htmlFor={`ts${row.id}`}>تسجيل أو سحب جلسة</label>
+          <select id={`ts${row.id}`} value="" disabled={busy} onChange={(e) => {
+            const [kind, id] = e.target.value.split(":");
+            const s = [...state.workshops, ...state.available].find((x) => x.id === Number(id));
+            if (s) act("preview_only_trial_session", `${kind === "r" ? "سُجّل المدعو في" : "سُحب المدعو من"} ${s.title}`, { p_workshop_id: s.id, p_register: kind === "r" });
+          }}>
+            <option value="">اختاري الجلسة…</option>
+            {state.workshops.map((w) => (
+              <option key={w.id} value={`u:${w.id}`} disabled={w.attended || w.missed}>{w.attended ? "حضرها" : w.missed ? "انتهت" : "سحب"}: {shortLabel(w)}، {w.title}</option>
+            ))}
+            {state.available.map((w) => (
+              <option key={w.id} value={`r:${w.id}`} disabled={Boolean(w.conflict)}>{w.conflict ? "متعارضة" : "تسجيل"}: {shortLabel(w)}، {w.title}</option>
+            ))}
+          </select>
+          {state.available.filter((w) => w.conflict).map((w) => <small key={w.id}>{shortLabel(w)}، {w.title}: تتعارض مع «{w.conflict}».</small>)}
         </div>
       )}
     </>

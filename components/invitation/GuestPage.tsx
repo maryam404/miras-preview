@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { guestCall } from "@/lib/invitation/api";
 import { cardFileName, drawEntryCard, drawInvitation, hallPass, INVITE_IMAGE, qrDataUrl, TOP_IMAGE, VIP_SHAPE, type EntryPass } from "@/lib/invitation/cards";
 import { dayLabel, EVENT_NAME, EVENT_SUBTITLE, exactRange, fullDateLabel, timeRange, TIMELINE_START, TIMELINE_START_LABEL, weekdayLabel } from "@/lib/invitation/content";
-import { refusal, registered, type Go, type Registered } from "@/lib/invitation/journey";
+import { kindLabel, refusal, registered, shortLabel, type Go, type Registered } from "@/lib/invitation/journey";
 import type { GuestEvent, GuestInvitation, GuestResponse, Journey } from "@/lib/invitation/types";
 import { IS_PREVIEW } from "@/lib/preview";
 import { APP_VERSION } from "@/lib/version";
@@ -84,7 +84,7 @@ function EntryCard({ guest, event, journey, workshop, now, go, onEdit }: {
   const pass: EntryPass = workshop
     ? {
       title: workshop.title,
-      subtitle: `ضمن ${EVENT_NAME}`,
+      subtitle: [kindLabel(workshop.kind), workshop.presenter].filter(Boolean).join("، "),
       qr: workshop.registration.qr_payload,
       activation: "يتفعّل بعد تسجيل حضور القاعة",
       time: exactRange(workshop.starts_at, workshop.ends_at),
@@ -92,9 +92,9 @@ function EntryCard({ guest, event, journey, workshop, now, go, onEdit }: {
     }
     : hallPass(guest, event);
   const status = reg
-    ? reg.attended ? "تم تسجيل حضور الورشة"
-      : reg.missed ? "انتهى وقت الورشة"
-        : guest.checked_in ? "الباركود مفعّل، أبرزه عند غرفة الورشة" : "يتفعّل بعد تسجيل حضور القاعة"
+    ? reg.attended ? "تم تسجيل حضور الجلسة"
+      : reg.missed ? "انتهى وقت الجلسة"
+        : guest.checked_in ? "الباركود مفعّل، أبرزه عند دخول الجلسة" : "يتفعّل بعد تسجيل حضور القاعة"
     : guest.checked_in ? "تم تسجيل حضورك في القاعة"
       : now >= closes || !guest.qr_payload ? "انتهت صلاحية الباركود"
         : now >= opens ? "الباركود مفعّل، أبرزه عند الاستقبال" : "يتفعّل الباركود يوم اللقاء بعد";
@@ -106,7 +106,7 @@ function EntryCard({ guest, event, journey, workshop, now, go, onEdit }: {
       {mine.length > 0 && (
         <div className="pk" role="group" aria-label="البطاقات">
           <button type="button" aria-pressed={!workshop} onClick={() => go({ view: "card", pass: null })}>القاعة</button>
-          {mine.map((w) => <button key={w.id} type="button" aria-pressed={w.id === workshop?.id} onClick={() => go({ view: "card", pass: w.id })}>{w.title}</button>)}
+          {mine.map((w) => <button key={w.id} type="button" aria-pressed={w.id === workshop?.id} onClick={() => go({ view: "card", pass: w.id })}>{shortLabel(w)}</button>)}
         </div>
       )}
       <div className="tkt">
@@ -282,7 +282,7 @@ export default function GuestPage() {
   }, [waiting, notice, busy, page.view, go]);
 
   /** إجراء في الرحلة: الخادم يقرر، ويعيد الرحلة كاملة بعده. */
-  const act = async (name: string, args: object, after?: (r: Extract<GuestResponse, { ok: true }>) => Go) => {
+  const act = async (name: string, args: object, after: (r: Extract<GuestResponse, { ok: true }>) => Go) => {
     setBusy(true);
     setMessage("");
     turn.current++;
@@ -290,7 +290,7 @@ export default function GuestPage() {
       const r = await guestCall<GuestResponse>(name, { p_invite_token: token.current, ...args });
       if (r.ok) {
         apply(r);
-        if (after) go(after(r));
+        go(after(r));
       } else {
         await load(true);
         setMessage(refusal(r.code));
@@ -377,11 +377,7 @@ export default function GuestPage() {
         {inJourney ? (
           <div className="pn" id="px">
             {page.view === "journey" && <JourneyView guest={guest} event={event} journey={journey} now={now} go={go} />}
-            {page.view === "program" && (
-              <ProgramView event={event} journey={journey} now={now} busy={busy} message={message} go={go}
-                onRegister={(id) => act("register_public_workshop", { p_workshop_id: id })}
-                onCancel={(id) => act("cancel_public_workshop", { p_workshop_id: id })} />
-            )}
+            {page.view === "program" && <ProgramView go={go} />}
             {page.view === "form" && (
               <JourneyForm key={JSON.stringify(page)} target={page} journey={journey} token={token.current} busy={busy} message={message} onClosed={back} go={go}
                 onSubmit={(name, args) => act(name, args, (r) => {

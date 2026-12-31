@@ -1,6 +1,6 @@
 /** نصوص رحلة المدعو وترتيب خطواتها كما في النموذج المعتمد. النقاط والصلاحيات تأتي من الخادم فقط. */
 import { exactTime } from "./content";
-import type { Journey, JourneyWorkshop, WorkshopRegistration } from "./types";
+import type { Journey, JourneyWorkshop, SessionKind, WorkshopRegistration } from "./types";
 
 export type StepKey = "at" | "pre" | "post" | "ev";
 export type Registered = JourneyWorkshop & { registration: WorkshopRegistration };
@@ -16,10 +16,10 @@ export type Go =
 export const points = (n: number) => `${n}${n > 2 && n < 11 ? " نقاط" : " نقطة"}`;
 
 export const STEPS: { key: StepKey; label: string; waiting: string }[] = [
-  { key: "at", label: "تسجيل حضور الورشة", waiting: "بمسح بطاقة الورشة" },
+  { key: "at", label: "حضور الجلسة", waiting: "بمسح بطاقة الجلسة" },
   { key: "pre", label: "الاختبار القبلي", waiting: "بعد تسجيل الحضور" },
-  { key: "post", label: "الاختبار البعدي", waiting: "قبل نهاية الورشة" },
-  { key: "ev", label: "تقييم الورشة", waiting: "بعد الاختبار البعدي" },
+  { key: "post", label: "الاختبار البعدي", waiting: "قبل نهاية الجلسة" },
+  { key: "ev", label: "تقييم الجلسة", waiting: "بعد الاختبار البعدي" },
 ];
 export const stepDone = (r: WorkshopRegistration, k: StepKey) =>
   ({ at: r.attended, pre: r.pre, post: r.post, ev: r.evaluated })[k];
@@ -27,8 +27,13 @@ export const nextStep = (r: WorkshopRegistration) => STEPS.find((s) => !stepDone
 export const stepGo = (w: number, k: StepKey): Go =>
   k === "at" ? { view: "card", pass: w } : { view: "form", kind: k, workshop: w };
 
+export const kindLabel = (k: SessionKind) => (k === "paper" ? "ورقة علمية" : "ورشة عمل");
+/** اسم قصير للأزرار: «ورشة 10:00» أو «ورقة 1:00». */
+export const shortLabel = (s: { kind: SessionKind; starts_at: string }) =>
+  `${s.kind === "paper" ? "ورقة" : "ورشة"} ${exactTime(s.starts_at).slice(0, -2)}`;
+
 export const registered = (j: Journey) => j.workshops.filter((w): w is Registered => Boolean(w.registration));
-/** ورشة حضرها المدعو ولم يكمل خطواتها. */
+/** جلسة حضرها المدعو ولم يكمل خطواتها. */
 export const activeWorkshop = (j: Journey) => registered(j).find((w) => w.registration.attended && !w.registration.evaluated);
 export const upcomingWorkshop = (j: Journey) => registered(j).find((w) => !w.registration.attended && !w.registration.missed);
 
@@ -50,10 +55,10 @@ export const remainingText = (n: number) =>
 export const NOTICES: Record<string, [number, string, string]> = {
   yes: [10, "تم تأكيد حضورك", "خطوتك الأولى نحو لقاء يصنع الأثر."],
   hall: [20, "سعدنا بحضورك", "بوجودك يكتمل أثر اللقاء، نتمنى لك وقتًا ثريًا."],
-  at: [10, "تم تسجيل حضورك في الورشة", "تجربة جديدة تثري خبرتك، نتمنى لك الفائدة."],
-  pre: [5, "أنهيت الاختبار القبلي", "استمتع بالورشة، وسترى الفرق بعدها."],
+  at: [10, "تم تسجيل حضورك في الجلسة", "تجربة جديدة تثري خبرتك، نتمنى لك الفائدة."],
+  pre: [5, "أنهيت الاختبار القبلي", "استمتع بالجلسة، وسترى الفرق بعدها."],
   post: [5, "أنهيت الاختبار البعدي", "معرفة جديدة أضفتها إلى خبرتك."],
-  ev: [5, "شكرًا على تقييمك للورشة", "رأيك يطوّر ورشنا القادمة، وشهادة الورشة جاهزة."],
+  ev: [5, "شكرًا على تقييمك للجلسة", "رأيك يطوّر جلساتنا القادمة، وشهادتها جاهزة."],
   ge: [20, "شكرًا على تقييمك", "رأيك يصنع أثر اللقاء القادم، وشهادتك جاهزة."],
 };
 
@@ -64,19 +69,15 @@ export const EVENT_RATINGS: [string, string][] = [
   ["overall", "التجربة العامة"],
 ];
 export const WORKSHOP_RATINGS: [string, string][] = [
-  ["content", "محتوى الورشة"],
-  ["trainer", "أداء المدربة"],
+  ["content", "محتوى الجلسة"],
+  ["trainer", "أداء المقدمة"],
 ];
 
 /** سبب رفض الخادم للإجراء. */
 export const REFUSALS: Record<string, string> = {
-  time_conflict: "تتعارض هذه الورشة مع ورشة سجلت فيها.",
-  workshop_full: "اكتمل العدد في هذه الورشة.",
-  workshop_ended: "انتهى وقت هذه الورشة.",
-  already_attended: "سُجّل حضورك في هذه الورشة.",
   evaluation_not_open: "لم يفتح التقييم بعد.",
   evaluation_closed: "انتهى وقت التقييم.",
-  workshop_steps_pending: "أكمل خطوات ورشتك أولًا، ثم قيّم اللقاء.",
+  workshop_steps_pending: "أكمل خطوات جلساتك أولًا، ثم قيّم اللقاء.",
   invalid_answers: "أجب عن جميع الأسئلة أولًا.",
   invalid_ratings: "أجب عن جميع الأسئلة أولًا.",
 };

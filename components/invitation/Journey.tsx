@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { guestCall } from "@/lib/invitation/api";
-import { cardFileName, drawCertificate } from "@/lib/invitation/cards";
-import { exactRange, exactTime, fullDateLabel } from "@/lib/invitation/content";
+import { certificateFile } from "@/lib/invitation/cards";
+import { AGENDA, exactRange, exactTime, fullDateLabel } from "@/lib/invitation/content";
 import {
-  activeWorkshop, encouragement, evaluationTime, EVENT_RATINGS, nextStep, NOTICES, points, RATING_WORDS, refusal, registered,
-  remainingText, STEPS, stepDone, stepGo, upcomingWorkshop, WORKSHOP_RATINGS, type Go, type Registered,
+  activeWorkshop, encouragement, evaluationTime, EVENT_RATINGS, kindLabel, nextStep, NOTICES, points, RATING_WORDS, registered,
+  remainingText, shortLabel, STEPS, stepDone, stepGo, upcomingWorkshop, WORKSHOP_RATINGS, type Go, type Registered,
 } from "@/lib/invitation/journey";
 import type { Certificate, GuestEvent, Journey } from "@/lib/invitation/types";
-import CardDownload from "./CardDownload";
+import CertificateSave from "./CertificateSave";
 
 const ICONS = {
   done: "m5 12.5 4.5 4.5L19 7.5",
@@ -33,6 +33,14 @@ function Ring({ percent }: { percent: number }) {
     </svg>
   );
 }
+
+/** شريط تقدم الجلسة: 40% بعد الحضور، ثم 60% و80% و100%. النسبة من الخادم. */
+const Progress = ({ percent }: { percent: number }) => (
+  <div className="pb" role="img" aria-label={`تقدّم الجلسة ${percent}%`}>
+    <span><u style={{ width: `${percent}%` }} /></span>
+    <b dir="ltr">{percent}%</b>
+  </div>
+);
 
 /** نافذة الإنجاز. تظهر مرة واحدة، والخادم يتذكر أنها ظهرت. */
 export function NoticeDialog({ notice, journey, onClose }: { notice: string; journey: Journey; onClose: () => void }) {
@@ -95,7 +103,9 @@ function WorkshopBox({ w, now, go }: { w: Registered; now: number; go: (to: Go) 
         <small>{r.attended && now < Date.parse(w.ends_at) ? "جارية الآن" : time}</small>
       </div>
       <h3>{w.title}</h3>
-      <p>{w.room}، {time}</p>
+      {w.presenter && <p>{w.presenter}</p>}
+      <p>{time}، {w.room}</p>
+      <Progress percent={r.percent} />
       <ul>
         {STEPS.map((s) => {
           const done = stepDone(r, s.key);
@@ -173,13 +183,13 @@ export function JourneyView({ guest, event, journey, now, go }: {
   const mine = registered(journey);
   const certificates: [number | null, string][] = [
     ...(journey.certificate ? [[null, "شهادة اللقاء"] as [null, string]] : []),
-    ...mine.filter((w) => w.registration.certificate).map((w): [number, string] => [w.id, `شهادة ${w.title}`]),
+    ...mine.filter((w) => w.registration.certificate).map((w): [number, string] => [w.id, `شهادة ${shortLabel(w)}`]),
   ];
   const evaluationText = ev.done ? "تم، شكرًا لك"
     : ev.available ? "مفتوح الآن"
       : ev.state === "closed" ? "انتهى وقت التقييم"
         : ev.state === "before" ? `يفتح ${evaluationTime(journey)}`
-          : ev.waits_for_workshop ? "يفتح بعد إكمال خطوات ورشتك" : "يفتح بعد تسجيل حضور القاعة";
+          : ev.waits_for_workshop ? "يفتح بعد إكمال خطوات جلساتك" : "يفتح بعد تسجيل حضور القاعة";
 
   return (
     <>
@@ -206,11 +216,12 @@ export function JourneyView({ guest, event, journey, now, go }: {
           if (r.missed) return row(w.id, "miss", w.title, "لم يُسجَّل حضورها، ولا تؤثر في شهادة اللقاء", <em>خارج الاحتساب</em>);
           const full = r.points === 25;
           const next = nextStep(r);
-          return row(w.id, full ? "done" : r.points ? "now" : "lock", w.title, exactRange(w.starts_at, w.ends_at),
-            <em className={full ? "ok" : ""}>{r.points && !full ? `${r.points} من 25 نقطة` : "+25 نقطة"}</em>,
-            r.points > 0 && next && (ev.state === "open"
-              ? <button type="button" onClick={() => go(stepGo(w.id, next.key))}>أكمل {next.label}</button>
-              : <span className="ch1">قيد الإنجاز</span>));
+          return row(w.id, full ? "done" : r.points ? "now" : "lock", w.title, `${kindLabel(w.kind)}، ${exactRange(w.starts_at, w.ends_at)}`,
+            <em className={full ? "ok" : ""}>{r.points && !full ? `${r.points} من 25` : "+25 نقطة"}</em>,
+            <>
+              {r.points > 0 && next && ev.state === "open" && <button type="button" onClick={() => go(stepGo(w.id, next.key))}>أكمل {next.label}</button>}
+              <Progress percent={r.percent} />
+            </>);
         })}
         {row("ge", ev.done ? "done" : ev.available ? "now" : "lock", "التقييم العام للقاء", evaluationText, gain(20, ev.done),
           ev.available && <button type="button" onClick={() => go({ view: "form", kind: "ge" })}>قيّم اللقاء الآن</button>)}
@@ -221,50 +232,50 @@ export function JourneyView({ guest, event, journey, now, go }: {
             </div>
           ))}
       </ol>
-      <button className="o" type="button" onClick={() => go({ view: "program" })}>البرنامج الزمني والورش</button>
+      <button className="o" type="button" onClick={() => go({ view: "program" })}>البرنامج الزمني</button>
       <button className="o" type="button" onClick={() => go({ view: "card", pass: null })}>بطاقات الدخول</button>
-      <button className="o" type="button" onClick={() => go({ view: "invite" })}>العودة إلى صفحة الدعوة</button>
     </>
   );
 }
 
-export function ProgramView({ event, journey, now, busy, message, onRegister, onCancel, go }: {
-  event: GuestEvent; journey: Journey; now: number; busy: boolean; message: string;
-  onRegister: (id: number) => void; onCancel: (id: number) => void; go: (to: Go) => void;
-}) {
-  const { evaluation: ev } = journey;
+/** البرنامج المختصر من النموذج المعتمد. لا يعرض الجلسات ولا يسجل فيها. */
+export function ProgramView({ go }: { go: (to: Go) => void }) {
   return (
     <>
-      <p className="cr">لقاء الخبرات</p>
-      <h2>البرنامج الزمني</h2>
-      <div className="wk"><div><b>الاستقبال والافتتاح</b><small>{exactTime(event.start_at)}، القاعة الرئيسية</small></div></div>
-      {journey.workshops.map((w) => {
-        const r = w.registration;
-        const ended = now >= Date.parse(w.ends_at) || r?.missed;
-        const text = r ? (r.attended ? "تم تسجيل حضورك" : r.missed ? "انتهى وقت الورشة" : "تم تسجيلك، ومقعدك محفوظ")
-          : ended ? "انتهى وقت الورشة"
-            : w.conflict ? `تتعارض مع ${w.conflict}`
-              : w.full ? (w.reserved ? "اكتمل العدد، ومقعدك محجوز كضيف خاص" : "اكتمل العدد") : "المقاعد متاحة";
-        return (
-          <div key={w.id} className={`wk${r ? " in" : ""}`}>
-            <div>
-              <b>{w.title}</b>
-              <small>{exactRange(w.starts_at, w.ends_at)}، {w.room}</small>
-              <small>{text}</small>
+      <div className="ah">
+        <h2>البرنامج الزمني</h2>
+        <p>لقاء الخبرات</p>
+      </div>
+      <ul className="ag">
+        {AGENDA.map((a) => (
+          <li key={a.title}>
+            <svg className="ai" viewBox="0 0 24 24" aria-hidden="true">
+              {a.dots?.map(([cx, cy, r]) => <circle key={cx} cx={cx} cy={cy} r={r} />)}
+              <path d={a.icon} />
+            </svg>
+            <div className="ac2">
+              <div>
+                <h3>{a.title}</h3>
+                <p className="at">
+                  <time>{a.time}</time>
+                  {a.place && (
+                    <span className={`ar${a.registration ? " bl" : ""}`}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 21.5s7-6.4 7-11.7A7 7 0 0 0 5 9.8c0 5.3 7 11.7 7 11.7z" />
+                        <circle cx="12" cy="9.8" r="2.4" />
+                      </svg>
+                      {a.place}
+                    </span>
+                  )}
+                </p>
+              </div>
+              {a.registration && <button type="button" className="soon" disabled>التسجيل قريبًا</button>}
             </div>
-            {r && <button type="button" onClick={() => go({ view: "card", pass: w.id })}>البطاقة</button>}
-            {w.can_cancel && <button type="button" disabled={busy} aria-label={`إلغاء التسجيل في ${w.title}`} onClick={() => onCancel(w.id)}>إلغاء</button>}
-            {w.can_register && <button type="button" disabled={busy} aria-label={`تسجيل في ${w.title}`} onClick={() => onRegister(w.id)}>تسجيل</button>}
-          </div>
-        );
-      })}
-      {ev.opens_at && (
-        <div className="wk"><div><b>التقييم العام والشهادات</b><small>من {exactTime(ev.opens_at)}، {ev.closes_at ? `حتى ${fullDateLabel(ev.closes_at)} ${exactTime(ev.closes_at)}` : "ويبقى مفتوحًا بعد انتهاء اللقاء"}</small></div></div>
-      )}
-      <p className="er" aria-live="polite">{message}</p>
-      {journey.workshops.some((w) => w.is_sample) && <p className="cr" style={{ marginTop: 12 }}>أسماء الورش وأوقاتها أمثلة.</p>}
+          </li>
+        ))}
+      </ul>
+      <button className="y" type="button" onClick={() => go({ view: "journey" })}>رحلتي مع مراس</button>
       <button className="o" type="button" onClick={() => go({ view: "card", pass: null })}>بطاقات الدخول</button>
-      <button className="o" type="button" onClick={() => go({ view: "journey" })}>رحلتي مع مراس</button>
     </>
   );
 }
@@ -288,7 +299,7 @@ function Stars({ name, label, value, onChange }: { name: string; label: string; 
 
 type FormTarget = Extract<Go, { view: "form" }>;
 
-/** الاختبار القبلي والبعدي، وتقييم الورشة، والتقييم العام. */
+/** الاختبار القبلي والبعدي، وتقييم الجلسة، والتقييم العام. */
 export function JourneyForm({ target, journey, token, busy, message, onSubmit, onClosed, go }: {
   target: FormTarget; journey: Journey; token: string; busy: boolean; message: string;
   onSubmit: (name: string, args: object) => void; onClosed: () => void; go: (to: Go) => void;
@@ -313,7 +324,7 @@ export function JourneyForm({ target, journey, token, busy, message, onSubmit, o
     }).then((r) => {
       if (!live) return;
       if (r.ok && r.questions) setQuestions(r.questions);
-      else if (r.code === "test_unavailable") setError("لم تُجهّز أسئلة هذه الورشة بعد.");
+      else if (r.code === "test_unavailable") setError("لم تُجهّز أسئلة هذه الجلسة بعد.");
       else closed.current();
     }, () => { if (live) setError("تعذر فتح الأسئلة. تحقق من الاتصال وحاول مرة أخرى."); });
     return () => { live = false; };
@@ -371,6 +382,7 @@ export function JourneyForm({ target, journey, token, busy, message, onSubmit, o
 export function CertificateView({ workshop, token, onClosed, go }: { workshop: number | null; token: string; onClosed: () => void; go: (to: Go) => void }) {
   const [certificate, setCertificate] = useState<Certificate | null>(null);
   const [image, setImage] = useState("");
+  const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const closed = useRef(onClosed);
   closed.current = onClosed;
@@ -383,10 +395,11 @@ export function CertificateView({ workshop, token, onClosed, go }: { workshop: n
         const r = await guestCall<{ ok: boolean; certificate?: Certificate }>("get_public_certificate", { p_invite_token: token, p_workshop_id: workshop });
         if (!live) return;
         if (!r.ok || !r.certificate) return closed.current();
-        const blob = await drawCertificate(r.certificate);
+        const { image: blob, pdf } = await certificateFile(r.certificate);
         if (!live) return;
         url = URL.createObjectURL(blob);
         setCertificate(r.certificate);
+        setFile(pdf);
         setImage(url);
       } catch {
         if (live) setError("تعذر عرض الشهادة. تحقق من الاتصال وحاول مرة أخرى.");
@@ -400,12 +413,12 @@ export function CertificateView({ workshop, token, onClosed, go }: { workshop: n
 
   return (
     <div style={{ textAlign: "center" }}>
-      {certificate?.is_sample && <p className="cr">مثال: نموذج شهادة، يُستبدل بالتصميم المعتمد</p>}
+      {certificate?.is_sample && <p className="cr">نموذج شهادة، يُستبدل بتصميمكم المعتمد</p>}
       <h2>{certificate ? "الشهادة جاهزة" : "نجهز الشهادة…"}</h2>
       {image && <img src={image} alt={`شهادة باسم ${certificate?.full_name}`} style={{ width: "100%", height: "auto", borderRadius: 12, border: "1px solid #e4d6cb" }} />}
       <p className="er" aria-live="polite">{error}</p>
       <div className="tw">
-        {certificate && <CardDownload label="تحميل الشهادة" className="y" showImage={false} make={() => drawCertificate(certificate)} fileName={cardFileName(certificate.heading, certificate.full_name)} />}
+        {file && <CertificateSave file={file} />}
         <button className="o" type="button" onClick={() => go({ view: "journey" })}>رحلتي مع مراس</button>
       </div>
     </div>
